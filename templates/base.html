@@ -1,0 +1,42 @@
+{% load static %}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ heading }} · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}"><script src="{% static 'desk.js' %}" defer></script>
+</head><body>
+<a class="skip" href="#main">跳到内容</a>
+<div class="shell">
+<aside class="sidebar">
+<a class="brand" href="{% url 'home' %}"><span class="seal" aria-hidden="true">未<br>毒</span><span><strong>未毒先知</strong><small>公众号投稿管理</small></span></a>
+<nav aria-label="主导航">
+<div class="nav-label">编务中心</div>
+<a class="{% if active == 'home' %}selected{% endif %}" href="{% url 'home' %}"><i>▤</i>{% if user.is_admin %}系统管理{% elif user.can_manage %}供稿总览{% else %}今日编务{% endif %}</a>
+{% if user.is_admin %}<a class="{% if active == 'supply' %}selected{% endif %}" href="{% url 'supply_dashboard' %}"><i>◫</i>供稿总览</a>{% endif %}
+{% if user.can_manage %}<a class="{% if active == 'today' %}selected{% endif %}" href="{% url 'editor_dashboard' %}"><i>▤</i>今日编务</a>{% endif %}
+<a class="{% if active == 'inbox' %}selected{% endif %}" href="{% url 'inbox' %}"><i>✉</i>收件与分拣{% if pending_mail_count %}<span class="nav-count" aria-label="{{ pending_mail_count }} 封待分拣邮件">{{ pending_mail_count }}</span>{% endif %}</a>
+<a class="{% if active == 'manuscripts' %}selected{% endif %}" href="{% url 'manuscripts' %}"><i>▱</i>稿件库{% if pending_review_count %}<span class="nav-count" aria-label="{{ pending_review_count }} 篇待盘点稿件">{{ pending_review_count }}</span>{% endif %}</a>
+<a class="{% if active == 'published' %}selected{% endif %}" href="{% url 'published_manuscripts' %}"><i>✓</i>已发表</a>
+<a class="{% if active == 'calendar' %}selected{% endif %}" href="{% url 'calendar' %}"><i>▦</i>发布日历</a>
+<a class="{% if active == 'progress' %}selected{% endif %}" href="{% url 'progress' %}"><i>◷</i>交稿与催稿</a>
+{% if user.can_manage %}<div class="nav-label">内容管理</div>
+<a class="{% if active == 'campaigns' %}selected{% endif %}" href="{% url 'campaigns' %}"><i>◎</i>征稿周期</a>
+<a class="{% if active == 'channels' %}selected{% endif %}" href="{% url 'settings_list' 'channels' %}"><i>≡</i>栏目与发布规则</a>
+<a class="{% if active == 'authors' %}selected{% endif %}" href="{% url 'settings_list' 'authors' %}"><i>◉</i>作者档案</a>
+<a class="{% if active == 'groups' %}selected{% endif %}" href="{% url 'settings_list' 'groups' %}"><i>◫</i>供稿分组</a>
+<a class="{% if active == 'audit' %}selected{% endif %}" href="{% url 'audit' %}"><i>↺</i>操作记录</a>{% endif %}
+{% if user.is_admin %}<div class="nav-label">系统设置</div>
+<a class="{% if active == 'accounts' %}selected{% endif %}" href="{% url 'settings_list' 'accounts' %}"><i>♙</i>账号与角色</a>
+<a class="{% if active == 'mail' %}selected{% endif %}" href="{% url 'mail' %}"><i>⚙</i>163 邮箱配置</a>{% endif %}
+</nav>
+<div class="sidebar-foot">
+<a class="account-link" href="{% url 'my_account' %}"{% if active == 'my_account' %} aria-current="page"{% endif %}>
+<span class="avatar" aria-hidden="true">{{ user.label|slice:":1" }}</span>
+<span><strong>我的账户</strong><small>{{ user.label }} · {{ user.get_role_display }}</small></span></a>
+<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit" title="退出登录" aria-label="退出登录">↗</button></form></div>
+</aside>
+<div class="canvas">
+<header class="topbar"><span>未毒先知 <b>/</b> {{ heading|truncatechars:28 }}</span><span class="topright">{% if demo %}<small class="preview-label">本机预览</small>{% endif %}<time>{{ today|date:"Y.m.d" }}</time></span></header>
+<main id="main" class="main">
+{% for message in messages %}<div class="notice {{ message.tags }}" role="status">{{ message }}</div>{% endfor %}
+{% block content %}{% endblock %}
+<footer class="foot"><span>未毒先知 · 编辑部</span><span>北京时间 UTC+8</span></footer>
+</main></div></div>
+</body></html>

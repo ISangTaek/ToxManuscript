@@ -1,0 +1,22 @@
+<form method="post" enctype="multipart/form-data" class="fields section-gap">{% csrf_token %}
+  {% if draft.reasons %}<p class="muted">{{ draft.reasons|join:"、" }}</p>{% endif %}
+  {% if draft.attachment %}
+  <input type="hidden" name="attachment" value="{{ draft.attachment.pk }}">
+  {% else %}
+  <label>上传 Word 主稿<input type="file" name="word_upload" accept=".doc,.docx" required></label>
+  {% endif %}
+  <label>作者<select name="author" required>
+    <option value="">请选择</option>
+    {% for author in authors %}<option value="{{ author.pk }}" {% if author.pk == draft.author.pk %}selected{% endif %}>{{ author.name }} · {{ author.email }}</option>{% endfor %}
+  </select></label>
+  <label>栏目<select name="channel" required>
+    <option value="">请选择</option>
+    {% for channel in channels %}<option value="{{ channel.pk }}" {% if channel.pk == draft.channel.pk %}selected{% endif %}>{{ channel.name }}</option>{% endfor %}
+  </select></label>
+  <label>稿件标题<input name="title" maxlength="250" value="{{ draft.title|truncatechars:240 }}"></label>
+  <label>关联待大修原稿<select name="revision">
+    <option value="">新稿</option>
+    {% for work in revisions %}<option value="{{ work.pk }}" data-author="{{ work.author_id }}" data-channel="{{ work.channel_id }}">{{ work.author.name }} · {{ work.title }}</option>{% endfor %}
+  </select></label>
+  <div><button class="button primary" type="submit" name="action" value="file">登记稿件</button></div>
+</form>

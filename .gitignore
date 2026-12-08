@@ -1,0 +1,44 @@
+# Server secrets and bootstrap credentials
+.env
+.env.*
+!.env.example
+.bootstrap-password
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Persistent service data
+/data/
+/database/
+/gateway/
+/deploy/runtime/
+/attachments/
+/uploads/
+/backups/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.dump
+*.log
+
+# Backups and deployment packages
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+
+# Local preview and build output
+/.preview/
+/.static/
+/.venv/
+/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+Thumbs.db

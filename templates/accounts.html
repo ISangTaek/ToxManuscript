@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro intro-row">
+  <div><h1>账号与角色</h1><p>{% if user.is_owner %}管理普通管理员、主编和编辑账号。{% else %}管理主编和编辑账号。{% endif %}</p></div>
+  <a class="button primary" href="{% url 'settings_new' 'accounts' %}">＋ 开设账号</a>
+</div>
+<div class="panel table-wrap">
+  <table>
+    <thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for account, may_edit, may_delete in rows %}
+      <tr>
+        <td><strong>{{ account.username }}</strong>{% if account.pk == user.pk %}<small>当前登录</small>{% endif %}</td>
+        <td>{{ account.label }}</td>
+        <td>{{ account.get_role_display }}</td>
+        <td>{% if account.is_active %}<span class="pill blue">已启用</span>{% else %}<span class="pill ink">已停用</span>{% endif %}</td>
+        <td>
+          <div class="toolbar">
+            {% if may_edit %}<a class="button small" href="{% url 'settings_edit' 'accounts' account.pk %}">编辑</a>
+            <a class="button small" href="{% url 'account_password' account.pk %}">重设密码</a>{% endif %}
+            {% if may_delete %}<a class="button small accent" href="{% url 'account_delete' account.pk %}">删除</a>{% endif %}
+            {% if not may_edit %}<span class="muted">—</span>{% endif %}
+          </div>
+        </td>
+      </tr>
+    {% empty %}<tr><td colspan="5" class="empty">暂无账号。</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

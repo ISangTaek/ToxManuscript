@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro">
+  <h1>我的账户</h1>
+  <p>{{ user.label }} · {{ user.get_role_display }} · {{ user.username }}</p>
+</div>
+<section class="panel settings-edit">
+  <div class="panel-head"><h2>修改密码</h2></div>
+  <form method="post" class="card-body fields">
+    {% csrf_token %}
+    {{ form }}
+    <div><button class="button primary" type="submit">保存新密码</button></div>
+  </form>
+</section>
+<p class="section-gap muted">
+  忘记密码？{% if user.is_owner %}请联系系统维护人员重设最高管理员密码。{% elif user.is_admin %}请联系最高管理员重设密码。{% else %}请联系管理员重设密码。{% endif %}
+</p>
+{% endblock %}

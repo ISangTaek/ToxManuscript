@@ -1,0 +1,212 @@
+from calendar import monthrange
+from datetime import timedelta
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Count, F, Q
+from django.utils import timezone
+
+from .models import Assignment, Audit, Campaign, Channel, Manuscript, Round, Slot, System, Version
+
+AVAILABLE = (Manuscript.State.PENDING, Manuscript.State.WORKING, Manuscript.State.READY)
+
+
+def audit(actor, action, detail="", manuscript=None):
+    Audit.objects.create(actor=actor, action=action, detail=detail, manuscript=manuscript)
+
+
+def desk_lock():
+    System.current()
+    return System.objects.select_for_update().get(pk=1)
+
+
+def round_end(start, cadence, monthly_day):
+    if cadence != Campaign.Cadence.MONTH:
+        return start + timedelta(days=6 if cadence == Campaign.Cadence.WEEK else 13)
+    end = start.replace(day=min(monthly_day, monthrange(start.year, start.month)[1]))
+    if end < start:
+        next_month = start.replace(day=28) + timedelta(days=4)
+        end = next_month.replace(day=min(monthly_day, monthrange(next_month.year, next_month.month)[1]))
+    return end
+
+
+def campaign_authors(campaign):
+    members = campaign.authors.all()
+    if campaign.group_id:
+        members = campaign.group.authors.all()
+    return members.filter(active=True)
+
+
+def advance_campaign(campaign, today=None):
+    today = today or timezone.localdate()
+    latest = campaign.rounds.order_by("-start").first()
+    if latest and not campaign.continuous:
+        return
+    start = latest.end + timedelta(days=1) if latest else campaign.start
+    while latest is None or start <= today:
+        end = round_end(start, campaign.cadence, campaign.monthly_day)
+        people = list(campaign_authors(campaign))
+        overlap = Assignment.objects.filter(
+            author__in=people, round__campaign__channel=campaign.channel,
+            round__start__lte=end, round__end__gte=start,
+        ).exists()
+        if overlap:
+            raise ValidationError("该栏目已有同一作者在重叠日期内的征稿任务。")
+        latest = Round.objects.create(campaign=campaign, start=start, end=end)
+        Assignment.objects.bulk_create([
+            Assignment(round=latest, author=person, due=end, quota=campaign.quota) for person in people
+        ])
+        if not campaign.continuous:
+            break
+        start = end + timedelta(days=1)
+
+
+def match_assignment(author, channel, received):
+    day = timezone.localtime(received).date()
+    return Assignment.objects.filter(author=author, round__campaign__channel=channel,
+                                     round__start__lte=day, round__end__gte=day).first()
+
+
+def assignments():
+    return Assignment.objects.select_related("round__campaign__channel", "author").annotate(
+        submitted=Count("manuscripts"),
+        on_time=Count("manuscripts", filter=Q(manuscripts__first_received__date__lte=F("due"))),
+    ).order_by("due", "round__campaign__channel__order", "author__name")
+
+
+def marked_past_slots(channel, today):
+    # Keep a missed occupied slot visible for review and publication, but do not
+    # count it as upcoming inventory. A chief can move it out of the past.
+    return Slot.objects.filter(channel=channel, day__lt=today, manuscript__isnull=False)
+
+
+def ensure_slots(channel, today, days):
+    existing = set(Slot.objects.filter(channel=channel, day__gte=today).values_list("day", flat=True))
+    Slot.objects.bulk_create([
+        Slot(channel=channel, day=day) for n in range(days)
+        if (day := today + timedelta(days=n)).weekday() in channel.weekdays and day not in existing
+    ], ignore_conflicts=True)
+
+
+def future_slots(channel, today, queue_size=0, target=None):
+    horizon = max(56, channel.alert_days + 8, 7 * ((queue_size // max(1, len(channel.weekdays))) + 3))
+    if target:
+        horizon = max(horizon, (target - today).days + 56)
+    ensure_slots(channel, today, horizon)
+    return list(Slot.objects.filter(channel=channel, day__gte=today).exclude(
+        manuscript__state=Manuscript.State.PUBLISHED
+    ).select_related("manuscript__editor").order_by("day"))
+
+
+def apply_slots(slots, planned):
+    changed = [slot for slot in slots if (slot.manuscript_id, slot.manual) != planned[slot.pk]]
+    if changed:
+        Slot.objects.filter(pk__in=[slot.pk for slot in changed]).update(manuscript=None, manual=False)
+        for slot in changed:
+            slot.manuscript_id, slot.manual = planned[slot.pk]
+        Slot.objects.bulk_update(changed, ["manuscript", "manual"])
+    return bool(changed)
+
+
+def refresh_channel(channel, system):
+    today = timezone.localdate()
+    manuscripts = list(Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
+                       .exclude(slot__in=marked_past_slots(channel, today)).order_by("queue_time", "pk"))
+    slots = future_slots(channel, today, len(manuscripts))
+    ids = {work.pk for work in manuscripts}
+    anchors = {slot.manuscript_id for slot in slots if slot.manual and slot.manuscript_id in ids}
+    queue = iter(work.pk for work in manuscripts if work.pk not in anchors)
+    plan = {}
+    for slot in slots:
+        pinned = slot.manual and slot.manuscript_id in anchors
+        plan[slot.pk] = (slot.manuscript_id if pinned else next(queue, None), pinned)
+    if apply_slots(slots, plan):
+        system.calendar_version += 1
+        system.save(update_fields=["calendar_version"])
+
+
+def insertion_plan(manuscript, target):
+    today = timezone.localdate()
+    if manuscript.state not in AVAILABLE or target.day < today or target.channel_id != manuscript.channel_id:
+        raise ValidationError("请选择同栏目尚未发布的当前或未来发布位。")
+    if target.manuscript_id and target.manuscript.state == Manuscript.State.PUBLISHED:
+        raise ValidationError("已发布位置不能插稿。")
+    source = Slot.objects.filter(manuscript=manuscript).first()
+    slots = future_slots(manuscript.channel, today, target=target.day)
+    plan = {slot.pk: (slot.manuscript_id, slot.manual) for slot in slots}
+    if source:
+        if source.pk not in plan:
+            slots.append(source)
+        plan[source.pk] = (None, False)
+    # Fill the first hole after the insertion; an earlier source hole is
+    # compacted with its successors up to the selected destination.
+    carry = (manuscript.pk, True)
+    prefix = [slot for slot in slots if slot.day < target.day and slot.day >= today]
+    if source and source in prefix:
+        occupied = [plan[slot.pk] for slot in prefix if plan[slot.pk][0]]
+        for index, slot in enumerate(prefix):
+            plan[slot.pk] = occupied[index] if index < len(occupied) else (None, False)
+    for slot in slots:
+        if slot.day < target.day:
+            continue
+        was = plan[slot.pk]
+        plan[slot.pk] = carry
+        if was[0] is None:
+            break
+        carry = was
+    else:
+        raise ValidationError("后续没有可顺延的位置。")
+    return slots, plan
+
+
+def describe_plan(slots, plan):
+    before = {slot.manuscript_id: slot.day for slot in slots if slot.manuscript_id}
+    after = {wid: slot.day for slot in slots if (wid := plan[slot.pk][0])}
+    works = Manuscript.objects.filter(pk__in=set(before) | set(after)).select_related("editor")
+    return [{"title": work.title, "editor": work.editor.label if work.editor else "未认领",
+             "before": before.get(work.pk), "after": after.get(work.pk)}
+            for work in works if before.get(work.pk) != after.get(work.pk)]
+
+
+def file_manuscript(incoming, attachment, author, channel, title, actor, system, revision=None, *, review=False):
+    if not attachment.is_word or attachment.incoming_id != incoming.pk:
+        raise ValidationError("请选择此邮件内的 Word 附件。")
+    if Version.objects.filter(attachment=attachment).exists():
+        raise ValidationError("该附件已经登记。")
+    if revision:
+        if ((revision.author_id, revision.channel_id) != (author.pk, channel.pk)
+                or revision.state != Manuscript.State.REVISION):
+            raise ValidationError("只有同一作者、同一栏目待大修的稿件可以接收这一修订。")
+        work = revision
+        work.state = Manuscript.State.PENDING
+        work.queue_time = incoming.received
+        work.save(update_fields=["state", "queue_time"])
+        number = (work.versions.first().number if work.versions.exists() else 0) + 1
+    else:
+        work = Manuscript.objects.create(title=title, author=author, channel=channel,
+            first_received=incoming.received, queue_time=incoming.received,
+            assignment=None if incoming.historical else match_assignment(author, channel, incoming.received),
+            state=Manuscript.State.REVIEW if incoming.historical or review else Manuscript.State.PENDING)
+        number = 1
+    Version.objects.create(manuscript=work, attachment=attachment, number=number)
+    audit(actor, "登记返修" if revision else "登记投稿", f"{incoming.subject} · 第 {number} 版", work)
+    if work.state == Manuscript.State.PENDING:
+        refresh_channel(channel, system)
+    return work
+
+
+def stock_rows(today):
+    result = []
+    for channel in Channel.objects.all():
+        works = Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
+        slots = Slot.objects.filter(channel=channel, day__gte=today)
+        opening = slots.filter(manuscript__isnull=True).first()
+        unready = slots.filter(manuscript__state__in=AVAILABLE[:2], day=today).count()
+        result.append({"channel": channel, "total": works.count(),
+                       "scheduled": works.filter(slot__day__gte=today).count(),
+                       "unscheduled": works.exclude(slot__day__gte=today).count(),
+                       "ready": works.filter(state=Manuscript.State.READY).count(),
+                       "opening": opening, "unready": unready,
+                       "warning": opening is not None and (opening.day - today).days < channel.alert_days})
+    return result
+

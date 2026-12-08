@@ -1,0 +1,11 @@
+[Unit]
+Description=Weidu Editorial PostgreSQL and attachment backup
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=/srv/weidu-editorial
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/weidu-editorial
+ExecStart=/bin/bash /srv/weidu-editorial/deploy/backup.sh
+

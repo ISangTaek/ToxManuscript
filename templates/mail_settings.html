@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro"><a class="back" href="{% url 'home' %}">← 系统管理</a><h1>163 邮箱配置</h1>
+<p>{% if demo %}本机定时收件使用样例。填写真实配置后，可手动测试 IMAP 连接。{% elif config.enabled %}定时收件已启用，每 {{ config.mail_interval_minutes }} 分钟增量读取一次。{% else %}定时收件已关闭，编辑仍可从稿件库手动收件。{% endif %}</p></div>
+<div class="workspace-grid detail-grid">
+  <form method="post" class="panel settings-edit">
+    <div class="panel-head"><h2>收件设置</h2></div>
+    <div class="card-body fields">
+      {% csrf_token %}{{ form }}
+      <div class="toolbar"><button class="button primary" type="submit">保存设置</button></div>
+    </div>
+  </form>
+  <aside class="stack">
+    <section class="panel">
+      <div class="panel-head"><h2>测试收件连接</h2></div>
+      <div class="card-body fields">
+        <dl class="metadata">
+          <dt>投稿邮箱</dt><dd>{{ config.email|default:"未配置" }}</dd>
+          <dt>服务器</dt><dd>{{ config.imap_host }}:{{ config.imap_port }}</dd>
+          <dt>授权码</dt><dd>{% if has_token %}已配置{% else %}未配置{% endif %}</dd>
+        </dl>
+        <p class="muted">使用已保存的配置验证能否登录并打开收件箱。</p>
+        <form method="post" action="{% url 'mail_test' %}">
+          {% csrf_token %}
+          <button class="button" type="submit" {% if not config.email or not has_token %}disabled{% endif %}>测试 IMAP 连接</button>
+        </form>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>催稿邮件</h2></div>
+      <div class="card-body"><p>正式运行时，通过 SMTP 发信。普通 163 邮箱使用 <strong>smtp.163.com:465</strong> 和同一邮箱授权码。</p>{% if demo %}<p class="muted section-gap">本机预览将催稿保存到测试发件箱。</p>{% endif %}</div>
+    </section>
+  </aside>
+</div>
+{% endblock %}

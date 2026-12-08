@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><a class="back" href="{% url 'inbox' %}">← 收件与分拣</a><h1>{{ item.subject }}</h1>
+<p>{{ item.sender|default:"未知发件人" }} · {{ item.received|date:"Y-m-d H:i" }} {% if item.historical %}· 历史邮件{% endif %}</p></div>
+<div class="workspace-grid detail-grid"><section class="panel"><div class="panel-head"><h2>邮件与附件</h2><span class="pill amber">{{ item.get_state_display }}</span></div>
+<div class="card-body"><div class="mail-body">{{ item.body|default:"暂无纯文本正文" }}</div>
+{% if item.cloud_error %}<p class="notice">{{ item.cloud_error }}</p>{% endif %}
+{% for link in cloud_links %}<p><a href="{{ link }}" target="_blank" rel="noopener noreferrer">打开原云附件{% if cloud_links|length > 1 %} {{ forloop.counter }}{% endif %} ↗</a></p>{% endfor %}
+{% for att in item.attachments.all %}<div class="file-row"><span>▱ {{ att.name }}<small>{{ att.size|filesizeformat }}</small></span><a class="button small" href="{% url 'download' att.pk %}">↓ 下载</a></div>{% empty %}<p class="muted">邮件没有附件。</p>{% endfor %}
+{% for version in filed %}<p><a href="{% url 'manuscript' version.manuscript_id %}">{{ version.manuscript.title }} · 第 {{ version.number }} 版 →</a></p>{% endfor %}</div></section>
+<section class="panel"><div class="panel-head"><h2>分拣</h2></div><div class="card-body">
+{% if item.state == 'pending' %}<p class="notice">{{ item.reason|default:"请核对作者、栏目和主稿。" }}</p>
+{% if entries %}
+<p class="muted">{{ filed|length }} 份已登记，{{ entries|length }} 份 Word 待登记。</p>
+{% for draft in entries %}
+<details class="attachment-triage" id="word-{{ draft.attachment.pk }}" {% if draft.selected %}open{% endif %}>
+  <summary>{{ draft.attachment.name }}</summary>
+  {% include "parts/triage_form.html" with draft=draft %}
+</details>
+{% endfor %}
+{% else %}
+{% include "parts/triage_form.html" with draft=upload_entry %}
+{% endif %}
+<form method="post" class="section-gap">{% csrf_token %}<button class="button" name="action" value="ignore">标记为非稿件邮件</button></form>
+{% else %}<p>{{ item.get_state_display }}{% if item.processed_by %} · {{ item.processed_by.label }}{% endif %}</p>{% endif %}
+</div></section></div>{% endblock %}

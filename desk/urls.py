@@ -1,0 +1,40 @@
+from django.contrib.auth import views as auth
+from django.urls import path
+
+from editorial import views
+
+urlpatterns = [
+    path("login/", auth.LoginView.as_view(template_name="login.html"), name="login"),
+    path("logout/", auth.LogoutView.as_view(), name="logout"),
+    path("account/", views.my_account, name="my_account"),
+    path("", views.home, name="home"),
+    path("today/", views.editor_dashboard, name="editor_dashboard"),
+    path("supply/", views.supply_dashboard, name="supply_dashboard"),
+    path("inbox/", views.inbox, name="inbox"),
+    path("inbox/sample/", views.receive_sample, name="sample"),
+    path("inbox/<int:pk>/", views.triage, name="triage"),
+    path("manuscripts/", views.manuscripts, name="manuscripts"),
+    path("manuscripts/collect/", views.manuscript_collect, name="manuscript_collect"),
+    path("manuscripts/history/", views.history_review, name="history_review"),
+    path("manuscripts/published/", views.published_manuscripts, name="published_manuscripts"),
+    path("manuscripts/<int:pk>/", views.manuscript, name="manuscript"),
+    path("attachments/<int:pk>/", views.download, name="download"),
+    path("calendar/", views.calendar_view, name="calendar"),
+    path("calendar/move/", views.move, name="move"),
+    path("calendar/add/", views.add_slot, name="add_slot"),
+    path("progress/", views.progress, name="progress"),
+    path("reminders/", views.reminders, name="reminders"),
+    path("reminders/<uuid:batch>/", views.reminder_batch, name="reminder_batch"),
+    path("campaigns/", views.campaigns, name="campaigns"),
+    path("campaigns/<int:pk>/", views.campaign_detail, name="campaign_detail"),
+    path("campaigns/<int:pk>/edit/", views.campaign_form, name="campaign_edit"),
+    path("campaigns/new/", views.campaign_form, name="campaign_new"),
+    path("settings/<str:kind>/", views.settings_list, name="settings_list"),
+    path("settings/<str:kind>/new/", views.settings_form, name="settings_new"),
+    path("settings/<str:kind>/<int:pk>/", views.settings_form, name="settings_edit"),
+    path("settings/accounts/<int:pk>/password/", views.account_password, name="account_password"),
+    path("settings/accounts/<int:pk>/delete/", views.account_delete, name="account_delete"),
+    path("mail/", views.mail_settings, name="mail"),
+    path("mail/test/", views.mail_test, name="mail_test"),
+    path("audit/", views.audit_list, name="audit"),
+]

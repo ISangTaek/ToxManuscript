@@ -1,0 +1,9 @@
+{% load static %}<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}"></head>
+<body class="login"><main class="login-card">
+<section class="login-cover"><div class="cover-orbit"></div><span class="seal">未<br>毒</span><div class="cover-title"><span>未毒先知</span><small>公众号投稿管理</small></div><p>AI × 毒理解析<br>实验室编辑部</p></section>
+<section class="login-form"><h1>登录工作台</h1>
+<form method="post">{% csrf_token %}{{ form.as_p }}<input type="hidden" name="next" value="{{ next }}"><button class="button primary" type="submit">登录 <span aria-hidden="true">→</span></button></form>
+<p class="login-help">忘记密码？请联系有权限的管理员重设密码。</p></section>
+</main></body></html>

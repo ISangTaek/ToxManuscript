@@ -1,0 +1,1 @@
+<span class="pill {{ work.state_tone }}">{% if work.state == 'ready' or work.state == 'published' %}<span aria-hidden="true">✓</span> {% endif %}{{ work.get_state_display }}</span>

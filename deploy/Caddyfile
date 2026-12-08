@@ -1,0 +1,15 @@
+{
+    auto_https disable_redirects
+    admin off
+    default_sni {$WEIDU_BIND_IP}
+    servers {
+        protocols h1 h2
+    }
+}
+
+https://{$WEIDU_BIND_IP}:8443 {
+    tls internal
+    encode zstd gzip
+    reverse_proxy web:8080
+}
+

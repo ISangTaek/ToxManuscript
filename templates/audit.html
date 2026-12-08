@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><h1>操作记录</h1><p>查看分拣、排期、排版和系统设置的变更</p></div>
+<div class="panel table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>记录</th></tr></thead><tbody>{% for item in history %}<tr><td>{{ item.at|date:"Y-m-d H:i" }}</td><td>{{ item.actor.label|default:"系统" }}</td><td>{{ item.action }}</td><td>{% if item.manuscript %}<a href="{% url 'manuscript' item.manuscript_id %}">{{ item.manuscript.title }}</a>{% endif %}<small class="multiline">{{ item.detail }}</small></td></tr>{% empty %}<tr><td colspan="4" class="empty">暂无操作记录。</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

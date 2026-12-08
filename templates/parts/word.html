@@ -1,0 +1,1 @@
+{% with version=work.current %}{% if version %}<a class="button small" href="{% url 'download' version.attachment_id %}"><span aria-hidden="true">↓</span> Word</a>{% endif %}{% endwith %}

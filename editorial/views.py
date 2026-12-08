@@ -1,0 +1,872 @@
+from datetime import date, datetime, time, timedelta
+from functools import wraps
+from pathlib import PurePath
+from uuid import uuid4
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import update_session_auth_hash
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.mail import EmailMessage
+from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.debug import sensitive_post_parameters
+
+from . import forms
+from .classification import REMAINDER_DISMISSED, SubmissionMatcher
+from .cloud_attachments import provider_links, store_word, WORD_LIMIT
+from .mailbox import encrypt_token, environment_token, mail_token, mailbox_configured, sample_mail, test_imap
+from .models import (
+    Account, Assignment, Attachment, Audit, Author, AuthorGroup, Campaign, Channel, DAY_NAMES,
+    Incoming, Manuscript, Reminder, Slot, System, Version,
+)
+from .workflow import (
+    AVAILABLE, advance_campaign, apply_slots, assignments, audit, describe_plan, desk_lock,
+    file_manuscript, insertion_plan, refresh_channel, stock_rows,
+)
+
+
+def access(level=None):
+    def decorate(view):
+        @login_required
+        @wraps(view)
+        def checked(request, *args, **kwargs):
+            if ((level == "chief" and not request.user.can_manage)
+                    or (level == "admin" and not request.user.is_admin)):
+                raise PermissionDenied
+            return view(request, *args, **kwargs)
+        return checked
+    return decorate
+
+
+def screen(request, template, title, active, **values):
+    return render(request, template, {
+        "heading": title, "active": active, "today": timezone.localdate(),
+        "demo": settings.DEMO,
+        "pending_mail_count": Incoming.objects.filter(state=Incoming.State.PENDING).count(),
+        "pending_review_count": Manuscript.objects.filter(state=Manuscript.State.REVIEW).count(),
+        **values,
+    })
+
+
+@sensitive_post_parameters("old_password", "new_password1", "new_password2")
+@access()
+def my_account(request):
+    if request.method == "POST":
+        with transaction.atomic():
+            desk_lock()
+            account = get_object_or_404(Account, pk=request.user.pk, is_active=True, deleted_at__isnull=True)
+            form = PasswordChangeForm(account, request.POST)
+            changed = form.is_valid()
+            if changed:
+                form.save()
+                audit(account, "修改本人密码", account.username)
+        if changed:
+            update_session_auth_hash(request, account)
+            messages.success(request, "密码已修改。下次登录请使用新密码。")
+            return redirect("my_account")
+    else:
+        form = PasswordChangeForm(request.user)
+    return screen(request, "my_account.html", "我的账户", "my_account", form=form)
+
+
+def date_value(value, fallback=None):
+    try:
+        return date.fromisoformat(value or "")
+    except ValueError:
+        return fallback
+
+
+def works():
+    return Manuscript.objects.select_related("author", "channel", "editor", "slot").prefetch_related(
+        "versions__attachment"
+    )
+
+
+def slot_items():
+    return Slot.objects.select_related("channel", "manuscript__author", "manuscript__editor",
+                                      "manuscript__channel").prefetch_related("manuscript__versions__attachment")
+
+
+@access()
+def home(request):
+    system = System.current()
+    if request.user.is_admin:
+        return screen(request, "system.html", "系统管理", "home", config=system,
+                      accounts=Account.objects.filter(is_active=True).count(),
+                      history=Audit.objects.select_related("actor", "manuscript")[:7],
+                      backup_dir=settings.DATA_DIR / "backups",
+                      backups=sorted((settings.DATA_DIR / "backups").glob("weidu-*.tar"), reverse=True)[:5])
+    if request.user.can_manage:
+        return supply_dashboard(request)
+    return editor_dashboard(request)
+
+
+@access("chief")
+def supply_dashboard(request):
+    today = timezone.localdate()
+    rows = stock_rows(today)
+    tasks = list(assignments().filter(round__start__lte=today, round__end__gte=today))
+    for row in rows:
+        selected = [task for task in tasks if task.round.campaign.channel_id == row["channel"].pk]
+        row["people"] = len({task.author_id for task in selected})
+        row["completed"] = len({task.author_id for task in selected if task.submitted >= task.quota})
+    return screen(request, "chief.html", "供稿总览", "supply" if request.user.is_admin else "home", stock=rows,
+                  running=len({task.round_id for task in tasks}), supply=sum(row["total"] for row in rows),
+                  warnings=[row for row in rows if row["warning"]],
+                  missing=[task for task in tasks if task.submitted < task.quota][:10])
+
+
+@access()
+def editor_dashboard(request):
+    today = timezone.localdate()
+    todays = list(slot_items().filter(day=today))
+    return screen(request, "editor.html", "今日编务", "today" if request.user.can_manage else "home", slots=todays,
+                  sort_count=Incoming.objects.filter(state=Incoming.State.PENDING).count(),
+                  my_works=works().filter(editor=request.user, state__in=AVAILABLE)[:8],
+                  unready=sum(not slot.manuscript or slot.manuscript.state in AVAILABLE[:2] for slot in todays),
+                  config=System.current())
+
+
+@access()
+def inbox(request):
+    state = request.GET.get("state", Incoming.State.PENDING)
+    return screen(request, "inbox.html", "收件与分拣", "inbox",
+                  mail=Incoming.objects.filter(state=state)[:200], state=state, states=Incoming.State.choices,
+                  config=System.current())
+
+
+@access()
+@require_POST
+def receive_sample(request):
+    if not settings.DEMO:
+        raise Http404
+    author = Author.objects.filter(email="lin@example.test").first() or Author.objects.first()
+    if not author:
+        messages.error(request, "请先建立作者档案。")
+        return redirect("inbox")
+    stem = request.POST.get("sample", "ambiguous")
+    subjects = {"ambiguous": "投稿｜细胞测量数据整理", "clear": "【论文解析】毒性表型的新观测",
+                "revision": "【论文解析】返修稿"}
+    subject = subjects.get(stem, subjects["ambiguous"])
+    email = author.email
+    if stem == "revision":
+        original = Manuscript.objects.filter(state=Manuscript.State.REVISION).select_related("author", "channel").first()
+        if original:
+            subject = f"【{original.channel.name}】返修 · {original.title}"
+            email = original.author.email
+    item, _ = sample_mail(email, subject, uuid4().hex[:12], timezone.now())
+    System.objects.filter(pk=System.current().pk).update(last_sync=timezone.now(), last_error="")
+    messages.success(request, "样例邮件已拉取。")
+    return redirect("triage", pk=item.pk)
+
+
+@access()
+def triage(request, pk):
+    notice = "分拣结果已保存。"
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                system = desk_lock()
+                item = get_object_or_404(Incoming, pk=pk)
+                if item.state == Incoming.State.IGNORED:
+                    raise ValidationError("该邮件已标记为非投稿。")
+                if request.POST.get("action") == "ignore":
+                    if Version.objects.filter(attachment__incoming=item).exists():
+                        item.state = Incoming.State.FILED
+                        item.reason = REMAINDER_DISMISSED
+                        notice = "剩余内容已标记为非稿件，已登记的稿件保留。"
+                        audit(request.user, "标记未登记内容为非稿件", item.subject)
+                    else:
+                        item.state = Incoming.State.IGNORED
+                        item.reason = "已标记为非稿件邮件"
+                        audit(request.user, "标记非投稿", item.subject)
+                else:
+                    author = get_object_or_404(Author, pk=request.POST.get("author"))
+                    channel = get_object_or_404(Channel, pk=request.POST.get("channel"))
+                    revision = get_object_or_404(Manuscript, pk=request.POST["revision"]) if request.POST.get("revision") else None
+                    if request.POST.get("attachment"):
+                        attachment = get_object_or_404(Attachment, pk=request.POST["attachment"], incoming=item)
+                    elif upload := request.FILES.get("word_upload"):
+                        attachment = store_word(item, upload.name, upload.read(WORD_LIMIT + 1))
+                    else:
+                        raise ValidationError("请先选择现有 Word，或上传下载后的 Word 主稿。")
+                    title = request.POST.get("title", "").strip() or PurePath(attachment.name).stem
+                    file_manuscript(item, attachment, author, channel, title[:250], request.user, system, revision,
+                                    review=True)
+                    remaining = any(
+                        att.is_word for att in item.attachments.filter(version__isnull=True)
+                    )
+                    if remaining:
+                        item.state = Incoming.State.PENDING
+                        item.reason = "还有 Word 附件待登记"
+                        notice = "这份稿件已登记。还有 Word 附件待登记。"
+                    else:
+                        item.state = Incoming.State.FILED
+                        item.reason = ""
+                item.processed_by = request.user
+                item.save(update_fields=["state", "processed_by", "reason"])
+        except (ValidationError, IntegrityError) as exc:
+            messages.error(request, exc.messages[0] if isinstance(exc, ValidationError) else "该附件已经登记。")
+        else:
+            messages.success(request, notice)
+        return redirect("triage", pk=pk)
+    item = get_object_or_404(Incoming, pk=pk)
+    authors = Author.objects.all()
+    entries = []
+    if item.state == Incoming.State.PENDING:
+        _, decisions = SubmissionMatcher().decisions(item)
+        selected_id = request.GET.get("attachment")
+        for attachment, author, channel, title, reasons in decisions:
+            entries.append({"attachment": attachment, "author": author, "channel": channel,
+                            "title": title or PurePath(attachment.name).stem, "reasons": reasons,
+                            "selected": str(attachment.pk) == selected_id})
+        if not any(entry["selected"] for entry in entries) and entries:
+            entries[0]["selected"] = True
+    filed = Version.objects.filter(attachment__incoming=item).select_related("manuscript")
+    return screen(request, "triage.html", "邮件详情", "inbox", item=item, authors=authors,
+                  channels=Channel.objects.all(), entries=entries,
+                  upload_entry={"author": authors.filter(email=item.sender).first(), "title": item.subject},
+                  cloud_links=provider_links(item.body),
+                  filed=filed,
+                  revisions=works().filter(state=Manuscript.State.REVISION))
+
+
+@access()
+def download(request, pk):
+    attachment = get_object_or_404(Attachment, pk=pk)
+    try:
+        file = attachment.file.open("rb")
+    except FileNotFoundError as exc:
+        raise Http404 from exc
+    return FileResponse(file, as_attachment=True, filename=attachment.name,
+                        content_type="application/octet-stream")
+
+
+@access()
+def manuscripts(request):
+    query = request.GET.get("q", "").strip()[:100]
+    state = request.GET.get("state", "")
+    category = request.GET.get("channel", "")
+    if state == Manuscript.State.PUBLISHED:
+        filters = request.GET.copy()
+        filters.pop("state")
+        query_string = filters.urlencode()
+        return redirect(reverse("published_manuscripts") + (f"?{query_string}" if query_string else ""))
+    items = works().exclude(state=Manuscript.State.PUBLISHED)
+    drafts = None
+    cloud_pending = []
+    if state in ("", "unfiled") and not category and not request.GET.get("date"):
+        pending_word = Attachment.objects.filter(
+            Q(name__iendswith=".docx") | Q(name__iendswith=".doc"),
+            incoming__state=Incoming.State.PENDING, version__isnull=True,
+        ).select_related("incoming").order_by("-incoming__received", "-pk")
+        if query:
+            pending_word = pending_word.filter(Q(name__icontains=query) | Q(incoming__subject__icontains=query))
+        drafts = Paginator(pending_word, 100).get_page(request.GET.get("draft_page"))
+        if not query:
+            cloud_pending = Incoming.objects.filter(
+                Q(body__contains="云附件") | Q(body__contains="超大附件"),
+                state=Incoming.State.PENDING,
+            ).exclude(
+                Q(attachments__name__iendswith=".docx") | Q(attachments__name__iendswith=".doc")
+            ).order_by("-received")
+    if query:
+        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query))
+    if state:
+        items = items.filter(state=state)
+    if category.isdigit():
+        items = items.filter(channel_id=int(category))
+    if day := date_value(request.GET.get("date")):
+        items = items.filter(slot__day=day)
+    return screen(request, "manuscripts.html", "稿件库", "manuscripts",
+                  items=items[:250], query=query, state=state, category=category,
+                  choices=[choice for choice in Manuscript.State.choices if choice[0] != Manuscript.State.PUBLISHED],
+                  channels=Channel.objects.all(),
+                  selected_date=request.GET.get("date", ""), config=System.current(),
+                  drafts=drafts, cloud_pending=cloud_pending,
+                  show_collection=request.session.pop("show_mail_collection", False))
+
+
+@access()
+def published_manuscripts(request):
+    query = request.GET.get("q", "").strip()[:100]
+    category = request.GET.get("channel", "")
+    items = works().filter(state=Manuscript.State.PUBLISHED).select_related("published_version")
+    if query:
+        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query))
+    if category.isdigit():
+        items = items.filter(channel_id=int(category))
+    if day := date_value(request.GET.get("date")):
+        items = items.filter(published_at__date=day)
+    items = items.order_by(F("published_at").desc(nulls_last=True), "-pk")
+    page = Paginator(items, 50).get_page(request.GET.get("page"))
+    return screen(request, "published.html", "已发表", "published",
+                  page=page, query=query, category=category, channels=Channel.objects.all(),
+                  selected_date=request.GET.get("date", ""))
+
+
+@access()
+@require_http_methods(["GET", "POST"])
+def manuscript_collect(request):
+    if request.method == "GET":
+        config = System.current()
+        response = JsonResponse({
+            "busy": config.mail_busy,
+            "phase": "inventory" if config.mail_inventory_running else "collect",
+            "passed": config.mail_inventory_count,
+            "error": bool(config.last_error),
+        })
+        response["Cache-Control"] = "no-store"
+        return response
+    if settings.DEMO:
+        return redirect("inbox")
+    with transaction.atomic():
+        config = desk_lock()
+        if not mailbox_configured(config):
+            messages.error(request, "请管理员先在「163 邮箱配置」填写邮箱、授权码和收件日期。")
+        else:
+            request.session["show_mail_collection"] = True
+            if not config.mail_requested_at:
+                config.mail_requested_at = timezone.now()
+                config.mail_auto_inventory = ("inventory_choice" not in request.POST
+                                              or request.POST.get("auto_inventory") == "1")
+                config.save(update_fields=["mail_requested_at", "mail_auto_inventory"])
+    filters = request.GET.urlencode()
+    return redirect(reverse("manuscripts") + (f"?{filters}" if filters else ""))
+
+
+@access()
+def history_review(request):
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        ids = [int(pk) for pk in request.POST.getlist("works") if pk.isdigit()][:200]
+        if not ids or action not in ("approve", "publish", "revise"):
+            messages.error(request, "请勾选待盘点稿件并选择处理方式。")
+        else:
+            try:
+                with transaction.atomic():
+                    system = desk_lock()
+                    pending = list(works().filter(pk__in=ids, state=Manuscript.State.REVIEW))
+                    if not pending:
+                        raise ValidationError("选中的稿件已被处理，请重新选择。")
+                    for work in pending:
+                        transition(request, work, action)
+                    for channel in {work.channel for work in pending}:
+                        refresh_channel(channel, system)
+                    system.calendar_version += 1
+                    system.save(update_fields=["calendar_version"])
+                messages.success(request, f"已盘点 {len(pending)} 篇稿件。")
+            except ValidationError as exc:
+                messages.error(request, exc.messages[0])
+        return redirect("history_review")
+    return screen(request, "history_review.html", "历史存稿盘点", "manuscripts",
+                  items=works().filter(state=Manuscript.State.REVIEW)[:200])
+
+
+def transition(request, work, action):
+    state = Manuscript.State
+    if action == "credit":
+        if work.state == state.REVIEW:
+            raise ValidationError("请先完成历史稿盘点。")
+        pk = request.POST.get("assignment")
+        work.assignment = get_object_or_404(Assignment, pk=pk, author=work.author,
+            round__campaign__channel=work.channel) if pk else None
+        reason = request.POST.get("credit_reason", "").strip()
+        if not reason:
+            raise ValidationError("请填写改记原因。")
+        work.save(update_fields=["assignment"])
+        audit(request.user, "调整交稿归期", reason, work)
+        return
+
+    permitted = {
+        "claim": (state.PENDING,), "finish": (state.WORKING,), "release": (state.WORKING, state.READY),
+        "revise": AVAILABLE + (state.REVIEW,), "publish": AVAILABLE + (state.REVIEW, state.REVISION),
+        "approve": (state.REVIEW,),
+    }
+    if work.state not in permitted.get(action, ()):
+        raise ValidationError("稿件状态已变化，请刷新后再操作。")
+    if action in ("finish", "release") and not (request.user.can_manage or work.editor_id == request.user.pk):
+        raise PermissionDenied
+    if action == "claim":
+        work.editor = request.user
+        work.state = state.WORKING
+    elif action == "finish":
+        work.state = state.READY
+    elif action == "release":
+        work.state, work.editor = state.PENDING, None
+    elif action == "revise":
+        work.revision_note = request.POST.get("note", "").strip()[:4000]
+        if not work.revision_note:
+            raise ValidationError("请填写修改意见。")
+        work.state = state.REVISION
+        Slot.objects.filter(manuscript=work).update(manuscript=None, manual=False)
+    elif action == "approve":
+        work.state = state.PENDING
+    elif action == "publish":
+        from django.core.validators import URLValidator
+
+        url = request.POST.get("article_url", "").strip()
+        if url:
+            URLValidator(schemes=["https", "http"])(url)
+            if len(url) > 200:
+                raise ValidationError("文章链接过长。")
+        supplied_date = request.POST.get("published_day", "").strip()
+        day = date_value(supplied_date)
+        if supplied_date and day is None:
+            raise ValidationError("请输入有效的实际发表日期。")
+        if day and day > timezone.localdate():
+            raise ValidationError("实际发表日期不能晚于今天。")
+        work.article_url = url
+        work.published_at = timezone.make_aware(datetime.combine(day, time(12))) if day else None
+        work.published_version = work.current
+        work.editor = work.editor or request.user
+        work.state = state.PUBLISHED
+        Slot.objects.filter(manuscript=work).update(manuscript=None, manual=False)
+    work.save()
+    audit(request.user, {"claim": "认领排版", "finish": "完成排版", "release": "退回待排版",
+                        "approve": "确认存稿", "revise": "退回大修", "publish": "确认已发表"}[action],
+          work.revision_note if action == "revise" else "", work)
+
+
+@access()
+def manuscript(request, pk):
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            with transaction.atomic():
+                system = desk_lock()
+                work = get_object_or_404(Manuscript, pk=pk)
+                transition(request, work, action)
+                system.calendar_version += 1
+                system.save(update_fields=["calendar_version"])
+                refresh_channel(work.channel, system)
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        else:
+            if action == "publish":
+                messages.success(request, "稿件已移入「已发表」。")
+                return redirect("published_manuscripts")
+            messages.success(request, "稿件状态已保存。")
+        return redirect("manuscript", pk=pk)
+    work = get_object_or_404(works(), pk=pk)
+    active = "published" if work.state == Manuscript.State.PUBLISHED else "manuscripts"
+    return screen(request, "manuscript.html", work.title, active, work=work,
+        history=work.audit_set.select_related("actor")[:40],
+        credit=Assignment.objects.filter(author=work.author, round__campaign__channel=work.channel)
+            .select_related("round__campaign")[:80])
+
+
+@access()
+def calendar_view(request):
+    today = timezone.localdate()
+    focus = date_value(request.GET.get("date"), today)
+    if abs((focus - today).days) > 730:
+        focus = today
+    start = focus - timedelta(days=focus.weekday())
+    days = [start + timedelta(days=n) for n in range(7)]
+    items = list(slot_items().filter(day__range=(start, days[-1])))
+    manuscripts = works().filter(state__in=AVAILABLE).filter(Q(slot__isnull=True) | Q(slot__day__lt=today))
+    return screen(request, "calendar.html", "发布日历", "calendar",
+        columns=[(day, DAY_NAMES[day.weekday()], [slot for slot in items if slot.day == day]) for day in days],
+        start=start, end=days[-1], prev=start - timedelta(days=7), next=start + timedelta(days=7),
+        focus=focus, queue=manuscripts, channels=Channel.objects.all(),
+        calendar_version=System.current().calendar_version)
+
+
+@access()
+@require_POST
+def move(request):
+    try:
+        with transaction.atomic():
+            system = desk_lock()
+            if request.POST.get("version") != str(system.calendar_version):
+                return JsonResponse({"error": "日历已更新，请刷新后重新调整。"}, status=409)
+            work = get_object_or_404(Manuscript, pk=request.POST.get("work"))
+            target = get_object_or_404(Slot.objects.select_related("manuscript"), pk=request.POST.get("target"))
+            slots, plan = insertion_plan(work, target)
+            changes = describe_plan(slots, plan)
+            if request.POST.get("commit") == "1" and apply_slots(slots, plan):
+                system.calendar_version += 1
+                system.save(update_fields=["calendar_version"])
+                audit(request.user, "调整日历", "\n".join(
+                    f"{row['title']} · {row['editor']} · {row['before'] or '未排期'} → {row['after'] or '未排期'}"
+                    for row in changes), work)
+            return JsonResponse({"changes": changes, "version": system.calendar_version})
+    except (ValidationError, ValueError) as exc:
+        return JsonResponse({"error": exc.messages[0] if isinstance(exc, ValidationError) else "请选择稿件及日期。"},
+                            status=400)
+
+
+@access("chief")
+@require_POST
+def add_slot(request):
+    day = date_value(request.POST.get("day"))
+    today = timezone.localdate()
+    if day is None or not today <= day <= today + timedelta(days=730):
+        messages.error(request, "请选择未来两年内的日期。")
+        return redirect("calendar")
+    with transaction.atomic():
+        system = desk_lock()
+        channel = get_object_or_404(Channel, pk=request.POST.get("channel"))
+        _, created = Slot.objects.get_or_create(channel=channel, day=day)
+        if created:
+            audit(request.user, "追加发布位", f"{channel.name} · {day}")
+            system.calendar_version += 1
+            system.save(update_fields=["calendar_version"])
+        refresh_channel(channel, system)
+    return redirect(reverse("calendar") + f"?date={day}")
+
+
+def task_filter(request):
+    data = request.GET if request.method == "GET" else request.POST
+    today = timezone.localdate()
+    rows = assignments()
+    if (channel := data.get("channel", "")).isdigit():
+        rows = rows.filter(round__campaign__channel_id=int(channel))
+    scope = data.get("scope", "current")
+    if scope == "current":
+        rows = rows.filter(round__start__lte=today, round__end__gte=today)
+    if scope == "overdue":
+        rows = rows.filter(due__lt=today)
+    return rows, scope, channel
+
+
+@access()
+def progress(request):
+    rows, scope, channel = task_filter(request)
+    tasks = list(rows.prefetch_related("manuscripts"))
+    if request.GET.get("missing") == "1":
+        tasks = [task for task in tasks if task.submitted < task.quota]
+    return screen(request, "progress.html", "交稿与催稿", "progress", tasks=tasks[:400],
+                  scope=scope, channel=channel, channels=Channel.objects.all(),
+                  missing=sum(task.submitted < task.quota for task in tasks),
+                  complete=sum(task.submitted >= task.quota for task in tasks),
+                  total=len(tasks), missing_only=request.GET.get("missing") == "1",
+                  batches=(Reminder.objects.all() if request.user.can_manage else Reminder.objects.filter(actor=request.user))
+                      .exclude(state="draft").select_related("author", "actor")[:12],
+                  config=System.current())
+
+
+@access()
+@require_POST
+def reminders(request):
+    ids = [int(pk) for pk in request.POST.getlist("tasks") if pk.isdigit()][:400]
+    rows = assignments().filter(pk__in=ids, round__start__lte=timezone.localdate(), author__active=True)
+    entries = {}
+    for task in rows:
+        left = task.quota - task.submitted
+        if left > 0:
+            entries.setdefault(task.author, []).append(
+                f"{task.round.campaign.channel.name}：还需 {left} 篇，截止 {task.due:%Y-%m-%d} 23:59"
+            )
+    if not entries:
+        messages.error(request, "请选择仍有未交稿件的作者。")
+        return redirect("progress")
+    batch = uuid4()
+    Reminder.objects.bulk_create([
+        Reminder(batch=batch, actor=request.user, author=author, recipient=author.email,
+                 subject="未毒先知｜交稿提醒", body=f"{author.name}，你好！\n\n" + "\n".join(lines)
+                 + "\n\n请将 Word 主稿发至投稿邮箱。\n\n未毒先知编辑部")
+        for author, lines in entries.items()
+    ])
+    return redirect("reminder_batch", batch=batch)
+
+
+@access()
+def reminder_batch(request, batch):
+    entries = Reminder.objects.filter(batch=batch)
+    if not request.user.can_manage:
+        entries = entries.filter(actor=request.user)
+    if not entries.exists():
+        raise Http404
+    if request.method == "POST":
+        config = System.current()
+        if not settings.DEMO and not config.email:
+            messages.error(request, "请管理员先配置 163 发件邮箱。")
+            return redirect("reminder_batch", batch=batch)
+        ids = [int(pk) for pk in request.POST.getlist("reminders") if pk.isdigit()]
+        for entry in entries.filter(pk__in=ids, state__in=("draft", "failed")):
+            if not Reminder.objects.filter(pk=entry.pk, state__in=("draft", "failed")).update(state="sending"):
+                continue
+            try:
+                if settings.DEMO:
+                    email = EmailMessage(entry.subject, entry.body, "preview@example.test", [entry.recipient])
+                else:
+                    from django.core.mail import get_connection
+
+                    token = mail_token(config)
+                    if not token:
+                        raise ValueError("服务器未配置邮箱授权码。")
+                    conn = get_connection(username=config.email, password=token)
+                    email = EmailMessage(entry.subject, entry.body, config.email, [entry.recipient], connection=conn)
+                if not email.send():
+                    raise ValueError("发件服务未确认发送。")
+            except Exception as exc:
+                entry.state = "failed"
+                entry.error = (str(exc)[:300] if settings.DEMO or isinstance(exc, ValueError)
+                               else "SMTP 发送失败，请核对发件设置后重试。")
+            else:
+                entry.state, entry.sent_at, entry.error = "sent", timezone.now(), ""
+            entry.save(update_fields=["state", "sent_at", "error"])
+            audit(request.user, "发送催稿" if entry.state == "sent" else "催稿发送失败", entry.recipient)
+        return redirect("reminder_batch", batch=batch)
+    return screen(request, "reminders.html", "催稿邮件", "progress", entries=entries.select_related("author"))
+
+
+@access("chief")
+def campaigns(request):
+    return screen(request, "campaigns.html", "征稿周期", "campaigns",
+                  campaigns=Campaign.objects.select_related("channel", "group").prefetch_related("rounds")
+                    .order_by("-active", "channel__order", "-start"))
+
+
+@access("chief")
+def campaign_form(request, pk=None):
+    campaign = get_object_or_404(Campaign, pk=pk) if pk else None
+    form = forms.CampaignForm(request.POST or None, instance=campaign,
+                              initial={"start": timezone.localdate(), "cadence": "fortnight"})
+    if campaign:
+        form.fields["start"].disabled = True
+        form.fields["channel"].disabled = True
+    summary = None
+    if request.method == "POST" and form.is_valid():
+        summary = form.summary()
+        if request.POST.get("action") == "save":
+            try:
+                with transaction.atomic():
+                    desk_lock()
+                    value = form.save()
+                    if value.active:
+                        advance_campaign(value)
+                    audit(request.user, "更新征稿" if pk else "开启征稿", value.name)
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(request, "征稿设置已保存。")
+                return redirect("campaign_detail", pk=value.pk)
+    return screen(request, "form.html", "调整征稿" if pk else "开启征稿", "campaigns", form=form,
+                  cancel=reverse("campaigns"), preview=True, summary=summary)
+
+
+@access("chief")
+def campaign_detail(request, pk):
+    campaign = get_object_or_404(Campaign.objects.select_related("channel"), pk=pk)
+    if request.method == "POST":
+        due = date_value(request.POST.get("due"))
+        quota = request.POST.get("quota", "")
+        with transaction.atomic():
+            desk_lock()
+            task = get_object_or_404(Assignment, pk=request.POST.get("assignment"), round__campaign=campaign)
+            if not due or due < task.round.start or not quota.isdigit() or not 1 <= int(quota) <= 30:
+                messages.error(request, "请填写本轮开始日之后的截止日期及 1–30 篇指标。")
+            else:
+                task.due, task.quota = due, int(quota)
+                task.save(update_fields=["due", "quota"])
+                audit(request.user, "调整单期指标", f"{task.author.name} · {due} · {quota} 篇")
+                messages.success(request, "个人例外已保存。")
+        return redirect("campaign_detail", pk=pk)
+    return screen(request, "campaign_detail.html", campaign.name, "campaigns", campaign=campaign,
+                  rounds=campaign.rounds.all()[:25],
+                  tasks=assignments().filter(round__campaign=campaign).order_by("-round__start", "author__name")[:300])
+
+
+CONFIG = {
+    "authors": (Author, forms.AuthorForm, "作者档案", "作者"),
+    "groups": (AuthorGroup, forms.GroupForm, "供稿分组", "分组"),
+    "channels": (Channel, forms.ChannelForm, "栏目与发布规则", "栏目"),
+    "accounts": (Account, forms.AccountForm, "账号与角色", "账号"),
+}
+
+
+def config_kind(kind, user):
+    if kind not in CONFIG:
+        raise Http404
+    if kind == "accounts" and not user.is_admin:
+        raise PermissionDenied
+    return CONFIG[kind]
+
+
+@access("chief")
+def settings_list(request, kind):
+    model, _, title, singular = config_kind(kind, request.user)
+    if kind == "accounts":
+        values = Account.objects.filter(deleted_at__isnull=True).order_by("pk")
+        values = sorted(values, key=lambda account: (not account.is_owner, not account.is_admin, account.pk))
+        return screen(request, "accounts.html", title, kind, rows=[
+            (value, request.user.may_edit_account(value), request.user.may_delete_account(value))
+            for value in values
+        ])
+    values = model.objects.all().order_by("pk")
+    return screen(request, "settings_list.html", title, kind, kind=kind, singular=singular, values=values)
+
+
+@sensitive_post_parameters("password")
+@access("chief")
+def settings_form(request, kind, pk=None):
+    model, form_type, _, singular = config_kind(kind, request.user)
+    if kind == "accounts":
+        return account_form(request, pk)
+    value = get_object_or_404(model, pk=pk) if pk else None
+    form = form_type(request.POST or None, instance=value, initial={"is_active": True})
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                system = desk_lock()
+                old_days = Channel.objects.get(pk=pk).weekdays if kind == "channels" and pk else []
+                result = form.save()
+                if kind == "channels":
+                    removed = set(old_days) - set(result.weekdays)
+                    dates = Slot.objects.filter(channel=result, day__gte=timezone.localdate(),
+                                                manuscript__isnull=True)
+                    dates.filter(pk__in=[slot.pk for slot in dates if slot.day.weekday() in removed]).delete()
+                    refresh_channel(result, system)
+                    system.calendar_version += 1
+                    system.save(update_fields=["calendar_version"])
+                audit(request.user, ("修改" if pk else "新增") + singular, str(result))
+        except (ValidationError, IntegrityError) as exc:
+            form.add_error(None, exc.messages[0] if isinstance(exc, ValidationError) else "该记录已存在。")
+        else:
+            messages.success(request, "设置已保存。")
+            return redirect("settings_list", kind=kind)
+    return screen(request, "form.html", ("编辑" if pk else "新增") + singular, kind, form=form,
+                  cancel=reverse("settings_list", args=[kind]))
+
+
+def account_target(actor, pk, deleting=False):
+    target = get_object_or_404(Account, pk=pk, deleted_at__isnull=True)
+    allowed = actor.may_delete_account(target) if deleting else actor.may_edit_account(target)
+    if not allowed:
+        raise PermissionDenied
+    return target
+
+
+def account_form(request, pk):
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                desk_lock()
+                actor = Account.objects.get(pk=request.user.pk)
+                if not actor.is_active or not actor.is_admin:
+                    raise PermissionDenied
+                target = account_target(actor, pk) if pk else None
+                form = forms.AccountForm(request.POST, instance=target, actor=actor, initial={"is_active": True})
+                if form.is_valid():
+                    result = form.save()
+                    audit(actor, "编辑账号" if pk else "开设账号", f"{result.username} · {result.get_role_display()}")
+                    messages.success(request, "账号已保存。")
+                    return redirect("settings_list", kind="accounts")
+        except IntegrityError:
+            form.add_error("username", "该登录账号已存在。")
+    else:
+        target = account_target(request.user, pk) if pk else None
+        form = forms.AccountForm(instance=target, actor=request.user, initial={"is_active": True} if not pk else None)
+    return screen(request, "form.html", "编辑账号" if pk else "开设账号", "accounts", form=form,
+                  cancel=reverse("settings_list", args=["accounts"]))
+
+
+@sensitive_post_parameters("new_password1", "new_password2")
+@access("admin")
+def account_password(request, pk):
+    if request.method == "POST":
+        with transaction.atomic():
+            desk_lock()
+            actor = Account.objects.get(pk=request.user.pk)
+            target = account_target(actor, pk)
+            form = SetPasswordForm(target, request.POST)
+            if form.is_valid():
+                form.save()
+                if actor.pk == target.pk:
+                    update_session_auth_hash(request, target)
+                audit(actor, "重设账号密码", target.username)
+                messages.success(request, f"已重设 {target.username} 的密码。")
+                return redirect("settings_list", kind="accounts")
+    else:
+        target = account_target(request.user, pk)
+        form = SetPasswordForm(target)
+    return screen(request, "form.html", "重设密码", "accounts", form=form,
+                  description=f"账号：{target.username}（{target.get_role_display()}）",
+                  cancel=reverse("settings_list", args=["accounts"]))
+
+
+@access("admin")
+def account_delete(request, pk):
+    if request.method == "POST":
+        with transaction.atomic():
+            desk_lock()
+            actor = Account.objects.get(pk=request.user.pk)
+            target = account_target(actor, pk, deleting=True)
+            target.deleted_at = timezone.now()
+            target.is_active = False
+            target.set_unusable_password()
+            target.save(update_fields=["deleted_at", "is_active", "password"])
+            audit(actor, "删除账号", f"{target.username} · {target.get_role_display()}")
+        messages.success(request, f"已删除账号 {target.username}。")
+        return redirect("settings_list", kind="accounts")
+    target = account_target(request.user, pk, deleting=True)
+    return screen(request, "account_delete.html", "删除账号", "accounts", target=target)
+
+
+@sensitive_post_parameters("authorization")
+@access("admin")
+def mail_settings(request):
+    if request.method == "POST":
+        with transaction.atomic():
+            config = desk_lock()
+            form = forms.MailForm(request.POST, instance=config)
+            if form.is_valid():
+                value = form.save(commit=False)
+                fields = ["email", "imap_host", "imap_port", "enabled", "mail_interval_minutes",
+                          "history_start", "live_start"]
+                if {"email", "imap_host", "imap_port", "history_start"}.intersection(form.changed_data):
+                    value.last_uid, value.uid_validity = 0, ""
+                    value.last_sync, value.last_error = None, ""
+                    value.mail_last_attempt, value.mail_last_count = None, 0
+                    fields += ["last_uid", "uid_validity", "last_sync", "last_error",
+                               "mail_last_attempt", "mail_last_count"]
+                if token := form.cleaned_data["authorization"]:
+                    value.encrypted_mail_token = encrypt_token(token)
+                    fields.append("encrypted_mail_token")
+                elif form.cleaned_data["clear_authorization"]:
+                    value.encrypted_mail_token = ""
+                    fields.append("encrypted_mail_token")
+                value.save(update_fields=fields)
+                audit(request.user, "调整邮箱设置", f"{value.email} · {value.imap_host}:{value.imap_port}")
+                messages.success(request, "邮箱设置已保存。")
+                return redirect("mail")
+    else:
+        config = System.current()
+        form = forms.MailForm(instance=config)
+    return screen(request, "mail_settings.html", "163 邮箱配置", "mail", form=form, config=config,
+                  has_token=bool(config.encrypted_mail_token or environment_token()))
+
+
+@access("admin")
+@require_POST
+def mail_test(request):
+    config = System.current()
+    try:
+        test_imap(config)
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    except Exception:
+        messages.error(request, "连接中断，请核对网络后重试。")
+    else:
+        messages.success(request, f"IMAP 连接成功，已验证 {config.email} 的收件箱。")
+    return redirect("mail")
+
+
+@access("chief")
+def audit_list(request):
+    return screen(request, "audit.html", "操作记录", "audit",
+                  history=Audit.objects.select_related("actor", "manuscript")[:250])
+

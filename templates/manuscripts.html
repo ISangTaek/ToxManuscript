@@ -1,0 +1,73 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row">
+  <div><h1>稿件库</h1>
+    {% if not demo %}<p role="status">
+      {% if config.mail_inventory_running %}自动盘点中……
+      {% elif config.mail_busy %}正在增量收件…
+      {% elif config.last_error %}最近一次收件失败。请联系管理员查看邮箱状态。
+      {% elif config.last_sync %}上次收件 {{ config.last_sync|date:"m-d H:i" }}，新增 {{ config.mail_last_count }} 封{% if config.mail_inventory_count %}，自动盘点通过 {{ config.mail_inventory_count }} 篇{% endif %}
+      {% else %}暂无收件记录{% endif %}
+      <span class="inline-divider" aria-hidden="true">/</span><a href="{% url 'inbox' %}">查看收件与分拣</a>
+    </p>{% endif %}
+  </div>
+  <div class="toolbar">
+    <a class="button" href="{% url 'history_review' %}">历史存稿盘点 →</a>
+    {% if demo %}
+      <a class="button primary" href="{% url 'inbox' %}">样例收件</a>
+    {% else %}
+      <form class="toolbar" method="post" action="{% url 'manuscript_collect' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">
+        {% csrf_token %}
+        <input type="hidden" name="inventory_choice" value="1">
+        <label class="check"><input type="checkbox" name="auto_inventory" value="1" checked> 自动盘点</label>
+        <button class="button primary" type="submit" {% if config.mail_busy %}disabled{% endif %}>立即收件</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% if not demo and config.mail_busy or not demo and show_collection %}
+<dialog class="collection-dialog" data-mail-collection="{% url 'manuscript_collect' %}" aria-labelledby="collection-title">
+  <h2 id="collection-title">收件进度</h2>
+  <p data-collection-message role="status">{% if config.mail_inventory_running %}自动盘点中……{% else %}正在增量收件……{% endif %}</p>
+  <form method="dialog"><button class="button primary" disabled>返回稿件库</button></form>
+</dialog>
+{% endif %}
+<form method="get" class="toolbar filter">
+<label class="sr-only" for="query">标题或作者</label><input id="query" name="q" placeholder="搜索标题或作者" value="{{ query }}">
+<label class="sr-only" for="category">栏目</label><select id="category" name="channel"><option value="">全部栏目</option>{% for item in channels %}<option value="{{ item.pk }}" {% if item.pk|stringformat:"s" == category %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select>
+<label class="sr-only" for="state">稿件状态</label><select id="state" name="state"><option value="">全部状态</option><option value="unfiled" {% if state == 'unfiled' %}selected{% endif %}>待分拣</option>{% for key,label in choices %}<option value="{{ key }}" {% if key == state %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<label class="sr-only" for="date-filter">发布日</label><input id="date-filter" type="date" name="date" value="{{ selected_date }}">
+<button class="button primary">筛选</button><a class="button" href="{% url 'manuscripts' %}">清除</a></form>
+{% if state != 'unfiled' %}
+<section class="panel table-wrap"><div class="panel-head"><h2>已登记稿件</h2></div><table><thead><tr><th>稿件</th><th>作者 / 编辑</th><th>状态</th><th>发布日</th><th>主稿</th></tr></thead><tbody>
+{% for work in items %}<tr><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><small>{{ work.channel.name }} · 收于 {{ work.first_received|date:"m-d H:i" }}</small></td><td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td><td>{% include "parts/status.html" %}</td><td>{% if work.published_at %}{{ work.published_at|date:"m-d" }}{% elif work.slot %}{{ work.slot.day|date:"m-d" }}{% else %}—{% endif %}</td><td>{% include "parts/word.html" %}</td></tr>
+{% empty %}<tr><td class="empty" colspan="5">没有符合条件的稿件。</td></tr>{% endfor %}</tbody></table></section>
+{% endif %}
+{% if drafts or cloud_pending or state == 'unfiled' %}
+<section class="panel table-wrap section-gap">
+  <div class="panel-head"><h2>待分拣稿件</h2><span>{{ drafts.paginator.count|default:0 }} 个 Word</span></div>
+  <table>
+    <thead><tr><th>稿件 / 邮件</th><th>收件时间</th><th>状态</th><th>附件</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for att in drafts %}
+      <tr><td><strong>{{ att.name }}</strong><small>{{ att.incoming.subject }}</small></td>
+        <td>{{ att.incoming.received|date:"m-d H:i" }}</td><td><span class="pill amber">待分拣</span></td>
+        <td><a class="button small" href="{% url 'download' att.pk %}">↓ Word</a></td>
+        <td><a href="{% url 'triage' att.incoming_id %}?attachment={{ att.pk }}">分拣 →</a></td></tr>
+    {% empty %}<tr><td colspan="5" class="empty">没有符合条件的待分拣 Word。</td></tr>{% endfor %}
+    {% for item in cloud_pending %}
+      <tr><td><strong>{{ item.subject }}</strong></td><td>{{ item.received|date:"m-d H:i" }}</td>
+        <td><span class="pill amber">云附件待下载</span></td><td>原邮件提供下载链接</td>
+        <td><a href="{% url 'triage' item.pk %}">查看邮件 →</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if drafts.has_other_pages %}
+  <div class="panel-head toolbar" aria-label="待分拣稿件翻页">
+    {% if drafts.has_previous %}<a href="{% querystring draft_page=drafts.previous_page_number %}">上一页</a>{% endif %}
+    <span>第 {{ drafts.number }} / {{ drafts.paginator.num_pages }} 页</span>
+    {% if drafts.has_next %}<a href="{% querystring draft_page=drafts.next_page_number %}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

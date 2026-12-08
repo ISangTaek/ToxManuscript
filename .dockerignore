@@ -1,0 +1,12 @@
+.*
+__pycache__
+**/__pycache__
+*.pyc
+start-preview.ps1
+README.md
+deploy/runtime/
+data/
+database/
+gateway/
+source.tar.gz
+

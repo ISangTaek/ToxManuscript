@@ -1,0 +1,66 @@
+name: weidu-editorial
+
+x-app: &app
+  image: weidu-editorial-app:production
+  env_file: ../.env
+  environment:
+    WEIDU_DEMO: "0"
+    WEIDU_DATA: /data
+    WEIDU_DB_HOST: db
+    WEIDU_DB_NAME: weidu
+    WEIDU_DB_USER: weidu
+  volumes:
+    - ../data:/data
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: public.ecr.aws/docker/library/postgres:16-bookworm
+    environment:
+      POSTGRES_DB: weidu
+      POSTGRES_USER: weidu
+      POSTGRES_PASSWORD: ${WEIDU_DB_PASSWORD:?required}
+      TZ: Asia/Shanghai
+    volumes:
+      - ../database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "weidu", "-d", "weidu"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        PYTHON_IMAGE: ${WEIDU_PYTHON_IMAGE:-public.ecr.aws/docker/library/python:3.12-slim-bookworm}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/python", "-c", "from urllib.request import Request, urlopen; urlopen(Request('http://127.0.0.1:8080/login/', headers={'Host': 'localhost', 'X-Forwarded-Proto': 'https'}), timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+
+  worker:
+    <<: *app
+    command: ["/usr/local/bin/python", "manage.py", "desk_worker"]
+
+  gateway:
+    image: public.ecr.aws/docker/library/caddy:2-alpine
+    environment:
+      WEIDU_BIND_IP: ${WEIDU_BIND_IP:?required}
+    ports:
+      - "${WEIDU_BIND_IP:?required}:8443:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../gateway:/data
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+

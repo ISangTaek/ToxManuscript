@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row"><div><h1>{{ heading }}</h1>{% if kind == 'channels' %}<p>设置每周发布日、邮件主题别名和存稿预警</p>{% elif kind == 'groups' %}<p>更新分组成员后，在下一轮征稿时生效</p>{% elif kind == 'authors' %}<p>维护真实姓名、笔名和发件邮箱</p>{% endif %}</div><a class="button primary" href="{% url 'settings_new' kind %}">＋ 新增{{ singular }}</a></div>
+<div class="panel table-wrap"><table><thead><tr>{% if kind == 'accounts' %}<th>账号</th><th>姓名</th><th>角色</th><th>状态</th>{% elif kind == 'authors' %}<th>真实姓名</th><th>笔名</th><th>投稿邮箱</th><th>供稿状态</th>{% elif kind == 'groups' %}<th>分组</th><th>成员</th>{% else %}<th>栏目</th><th>发布频率</th><th>别名</th><th>预警</th>{% endif %}<th><span class="sr-only">操作</span></th></tr></thead><tbody>
+{% for value in values %}<tr>{% if kind == 'accounts' %}<td><strong>{{ value.username }}</strong></td><td>{{ value.label }}</td><td>{{ value.get_role_display }}</td><td>{% if value.is_active %}<span class="pill blue">已启用</span>{% else %}<span class="pill ink">已停用</span>{% endif %}</td>
+{% elif kind == 'authors' %}<td><strong>{{ value.name }}</strong></td><td>{{ value.pen }}</td><td>{{ value.email }}</td><td>{{ value.active|yesno:"参与,停用" }}</td>
+{% elif kind == 'groups' %}<td><strong>{{ value.name }}</strong></td><td>{% for author in value.authors.all %}{{ author.name }}{% if not forloop.last %}、{% endif %}{% empty %}—{% endfor %}</td>
+{% else %}<td><strong>{{ value.name }}</strong></td><td>{{ value.cadence }}</td><td class="multiline">{{ value.aliases|default:"—" }}</td><td>{{ value.alert_days }} 天</td>{% endif %}
+<td><a href="{% url 'settings_edit' kind value.pk %}">编辑 →</a></td></tr>{% empty %}<tr><td colspan="5" class="empty">暂无记录。</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

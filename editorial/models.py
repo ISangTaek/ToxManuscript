@@ -1,0 +1,300 @@
+from uuid import uuid4
+
+from django.contrib.auth.models import AbstractUser, UserManager
+from django.core.validators import DomainNameValidator, MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
+
+
+class AccountManager(UserManager):
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields["role"] = "owner"
+        return super().create_superuser(username, email, password, **extra_fields)
+
+
+class Account(AbstractUser):
+    class Role(models.TextChoices):
+        EDITOR = "editor", "编辑"
+        CHIEF = "chief", "主编"
+        ADMIN = "admin", "普通管理员"
+        OWNER = "owner", "最高管理员"
+
+    role = models.CharField(max_length=10, choices=Role.choices, default=Role.EDITOR)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+    objects = AccountManager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["role"], condition=models.Q(role="owner"),
+                                    name="account_single_owner"),
+            models.CheckConstraint(condition=~models.Q(role="owner") |
+                                    models.Q(is_active=True, deleted_at__isnull=True),
+                                    name="account_owner_remains_active"),
+            models.CheckConstraint(condition=models.Q(deleted_at__isnull=True) | models.Q(is_active=False),
+                                    name="account_deleted_stays_inactive"),
+        ]
+
+    @property
+    def label(self):
+        return self.get_full_name() or self.username
+
+    @property
+    def can_manage(self):
+        return self.role == self.Role.CHIEF or self.is_admin
+
+    @property
+    def is_admin(self):
+        return self.role in {self.Role.ADMIN, self.Role.OWNER}
+
+    @property
+    def is_owner(self):
+        return self.role == self.Role.OWNER
+
+    def may_edit_account(self, target):
+        return (self.is_admin and self.is_active and target.deleted_at is None
+                and (self.pk == target.pk or (not target.is_owner and (self.is_owner or not target.is_admin))))
+
+    def may_delete_account(self, target):
+        return self.pk != target.pk and self.may_edit_account(target)
+
+
+class Author(models.Model):
+    name = models.CharField("真实姓名", max_length=50)
+    pen = models.CharField("笔名", max_length=80, unique=True)
+    pen_aliases = models.TextField("其他署名", blank=True, help_text="每行填写一个曾用于稿件的署名。")
+    email = models.EmailField("投稿邮箱", unique=True)
+    active = models.BooleanField("参与供稿", default=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def __str__(self):
+        return f"{self.name} · {self.email}"
+
+    def save(self, *args, **kwargs):
+        self.email = self.email.strip().lower()
+        super().save(*args, **kwargs)
+
+
+class AuthorGroup(models.Model):
+    name = models.CharField("分组名称", max_length=80, unique=True)
+    authors = models.ManyToManyField(Author, verbose_name="成员", blank=True)
+
+    def __str__(self):
+        return self.name
+
+
+DAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+class Channel(models.Model):
+    name = models.CharField("栏目名", max_length=70, unique=True)
+    aliases = models.TextField("主题别名", blank=True)
+    weekdays = models.JSONField("每周发布日", default=list, blank=True)
+    alert_days = models.PositiveSmallIntegerField("提前预警天数", default=7)
+    order = models.PositiveSmallIntegerField("显示顺序", default=50)
+    tone = models.CharField(max_length=12, default="navy")
+
+    class Meta:
+        ordering = ["order", "pk"]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def cadence(self):
+        return "每日" if len(self.weekdays) == 7 else "、".join(DAY_NAMES[i] for i in self.weekdays) or "按需"
+
+
+class Campaign(models.Model):
+    class Cadence(models.TextChoices):
+        WEEK = "week", "每周"
+        FORTNIGHT = "fortnight", "每两周"
+        MONTH = "month", "每月"
+
+    channel = models.ForeignKey(Channel, verbose_name="栏目", on_delete=models.PROTECT)
+    name = models.CharField("征稿名称", max_length=90)
+    start = models.DateField("开始日期")
+    cadence = models.CharField("周期", max_length=12, choices=Cadence.choices)
+    monthly_day = models.PositiveSmallIntegerField("每月截止日", default=15)
+    quota = models.PositiveSmallIntegerField("每人篇数", default=1)
+    continuous = models.BooleanField("连续征稿", default=True)
+    active = models.BooleanField("启用", default=True)
+    authors = models.ManyToManyField(Author, verbose_name="指定人员", blank=True)
+    group = models.ForeignKey(AuthorGroup, verbose_name="供稿分组", null=True, blank=True, on_delete=models.PROTECT)
+
+
+class Round(models.Model):
+    campaign = models.ForeignKey(Campaign, related_name="rounds", on_delete=models.PROTECT)
+    start = models.DateField()
+    end = models.DateField()
+
+    class Meta:
+        ordering = ["-start", "campaign__channel__order", "pk"]
+        constraints = [models.UniqueConstraint(fields=["campaign", "start"], name="one_campaign_round")]
+
+
+class Assignment(models.Model):
+    round = models.ForeignKey(Round, related_name="assignments", on_delete=models.PROTECT)
+    author = models.ForeignKey(Author, on_delete=models.PROTECT)
+    quota = models.PositiveSmallIntegerField()
+    due = models.DateField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["round", "author"], name="one_task_per_round_author")]
+
+
+class Incoming(models.Model):
+    class State(models.TextChoices):
+        PENDING = "pending", "待分拣"
+        FILED = "filed", "已入库"
+        IGNORED = "ignored", "非投稿"
+
+    key = models.CharField(max_length=64, unique=True)
+    message_id = models.CharField(max_length=500, blank=True, db_index=True)
+    sender = models.CharField(max_length=320, blank=True)
+    subject = models.CharField(max_length=350)
+    body = models.TextField(blank=True)
+    received = models.DateTimeField()
+    state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
+    reason = models.CharField(max_length=200, blank=True)
+    cloud_checked_at = models.DateTimeField(null=True, blank=True)
+    cloud_error = models.CharField(max_length=200, blank=True)
+    historical = models.BooleanField(default=False)
+    processed_by = models.ForeignKey(Account, null=True, blank=True, on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ["-received", "-pk"]
+
+
+class Attachment(models.Model):
+    incoming = models.ForeignKey(Incoming, related_name="attachments", on_delete=models.PROTECT)
+    name = models.CharField(max_length=220)
+    file = models.FileField(upload_to="mail/")
+    size = models.PositiveIntegerField()
+    digest = models.CharField(max_length=64, db_index=True)
+
+    @property
+    def is_word(self):
+        return self.name.lower().endswith((".docx", ".doc"))
+
+
+class Manuscript(models.Model):
+    class State(models.TextChoices):
+        PENDING = "pending", "待排版"
+        WORKING = "working", "排版中"
+        REVISION = "revision", "待大修"
+        READY = "ready", "已排版"
+        PUBLISHED = "published", "已发表"
+        REVIEW = "review", "待盘点"
+
+    title = models.CharField(max_length=250)
+    author = models.ForeignKey(Author, on_delete=models.PROTECT)
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
+    editor = models.ForeignKey(Account, null=True, blank=True, on_delete=models.PROTECT)
+    assignment = models.ForeignKey(Assignment, related_name="manuscripts", null=True, blank=True, on_delete=models.PROTECT)
+    first_received = models.DateTimeField()
+    queue_time = models.DateTimeField()
+    revision_note = models.TextField(blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    article_url = models.URLField(blank=True)
+    published_version = models.ForeignKey("Version", null=True, blank=True, related_name="+", on_delete=models.PROTECT)
+
+    class Meta:
+        ordering = ["-first_received", "-pk"]
+
+    @property
+    def state_tone(self):
+        return {"ready": "blue", "published": "blue", "revision": "red", "working": "amber",
+                "pending": "amber", "review": "ink"}[self.state]
+
+    @property
+    def current(self):
+        versions = list(self.versions.all())
+        return versions[0] if versions else None
+
+
+class Version(models.Model):
+    manuscript = models.ForeignKey(Manuscript, related_name="versions", on_delete=models.PROTECT)
+    attachment = models.OneToOneField(Attachment, on_delete=models.PROTECT)
+    number = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [models.UniqueConstraint(fields=["manuscript", "number"], name="unique_version")]
+
+
+class Slot(models.Model):
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT)
+    day = models.DateField()
+    manuscript = models.OneToOneField(Manuscript, related_name="slot", null=True, blank=True, on_delete=models.PROTECT)
+    manual = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["day", "channel__order", "pk"]
+        constraints = [models.UniqueConstraint(fields=["channel", "day"], name="one_channel_slot_per_day")]
+
+
+class Audit(models.Model):
+    actor = models.ForeignKey(Account, null=True, blank=True, on_delete=models.PROTECT)
+    manuscript = models.ForeignKey(Manuscript, null=True, blank=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=100)
+    detail = models.TextField(blank=True)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-at", "-pk"]
+
+
+class Reminder(models.Model):
+    batch = models.UUIDField(default=uuid4, db_index=True)
+    actor = models.ForeignKey(Account, on_delete=models.PROTECT)
+    author = models.ForeignKey(Author, on_delete=models.PROTECT)
+    recipient = models.EmailField()
+    subject = models.CharField(max_length=150)
+    body = models.TextField()
+    state = models.CharField(max_length=12, default="draft")
+    error = models.TextField(blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-pk"]
+        constraints = [models.UniqueConstraint(fields=["batch", "author"], name="one_recipient_per_batch")]
+
+
+class System(models.Model):
+    email = models.EmailField("163 投稿邮箱", blank=True)
+    imap_host = models.CharField("IMAP 服务器地址", max_length=253, default="imap.163.com",
+                                 validators=[DomainNameValidator(accept_idna=False)])
+    imap_port = models.PositiveIntegerField("IMAP 端口（SSL/TLS）", default=993)
+    encrypted_mail_token = models.TextField(blank=True, editable=False)
+    enabled = models.BooleanField("启用定时收件", default=False)
+    mail_interval_minutes = models.PositiveSmallIntegerField(
+        "定时收件间隔（分钟）", default=5, validators=[MinValueValidator(1), MaxValueValidator(1440)],
+        help_text="填写 1 至 1440 分钟。保存后后台按新间隔收件。",
+    )
+    mail_requested_at = models.DateTimeField(null=True, blank=True)
+    mail_started_at = models.DateTimeField(null=True, blank=True)
+    mail_last_attempt = models.DateTimeField(null=True, blank=True)
+    mail_last_count = models.PositiveIntegerField(default=0)
+    mail_auto_inventory = models.BooleanField(default=True)
+    mail_inventory_running = models.BooleanField(default=False)
+    mail_inventory_count = models.PositiveIntegerField(default=0)
+    history_start = models.DateField("历史回溯起点", null=True, blank=True)
+    live_start = models.DateField("正式计稿起点", null=True, blank=True)
+    last_sync = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True)
+    last_worker = models.DateTimeField(null=True, blank=True)
+    worker_error = models.TextField(blank=True)
+    uid_validity = models.CharField(max_length=40, blank=True)
+    last_uid = models.PositiveBigIntegerField(default=0)
+    calendar_version = models.PositiveBigIntegerField(default=0)
+
+    @property
+    def mail_busy(self):
+        return bool(self.mail_requested_at or self.mail_started_at)
+
+    @classmethod
+    def current(cls):
+        return cls.objects.get_or_create(pk=1)[0]

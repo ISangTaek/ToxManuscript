@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Weidu Editorial backup
+
+[Timer]
+OnCalendar=*-*-* 03:25:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+

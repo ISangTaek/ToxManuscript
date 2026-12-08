@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro">
+  <a class="back" href="{% url 'settings_list' 'accounts' %}">← 账号与角色</a>
+  <h1>删除账号</h1>
+  <p>{{ target.label }} · {{ target.username }} · {{ target.get_role_display }}</p>
+</div>
+<div class="panel settings-edit">
+  <form class="card-body fields" method="post">
+    {% csrf_token %}
+    <p>删除后，该账号将立即失去登录权限，并从账号列表移除。已留下的稿件和操作记录仍可查阅。</p>
+    <div class="toolbar">
+      <button class="button danger" type="submit">确认删除</button>
+      <a class="button" href="{% url 'settings_list' 'accounts' %}">取消</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

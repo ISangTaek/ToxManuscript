@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><h1>交稿与催稿</h1><p>按作者、栏目和征稿轮次核对交稿情况</p></div>
+{% if config.last_error %}<p class="notice error">收件同步异常。{% if config.last_sync %}最近一次成功收件：{{ config.last_sync|date:"m-d H:i" }}。{% endif %}发送催稿前请核对邮箱。</p>{% endif %}
+<div class="stat-strip triple"><div class="stat"><span>征稿任务</span><strong>{{ total }}</strong><small>项</small></div><div class="stat"><span>已交齐</span><strong>{{ complete }}</strong><small>项</small></div><div class="stat"><span>待交齐</span><strong class="accent">{{ missing }}</strong><small>项</small></div></div>
+<form class="toolbar filter" method="get">
+<label class="sr-only" for="period">查询范围</label><select id="period" name="scope"><option value="current" {% if scope == 'current' %}selected{% endif %}>当前轮次</option><option value="overdue" {% if scope == 'overdue' %}selected{% endif %}>已过截止日</option><option value="all" {% if scope == 'all' %}selected{% endif %}>全部轮次</option></select>
+<label class="sr-only" for="progress-category">栏目</label><select id="progress-category" name="channel"><option value="">全部栏目</option>{% for item in channels %}<option value="{{ item.pk }}" {% if item.pk|stringformat:"s" == channel %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select>
+<label class="check"><input type="checkbox" name="missing" value="1" {% if missing_only %}checked{% endif %}> 仅看待交</label><button class="button">筛选</button></form>
+<form method="post" action="{% url 'reminders' %}">{% csrf_token %}
+<section class="panel"><div class="panel-head"><h2>交稿明细</h2><button class="button primary small">预览催稿邮件 →</button></div>
+<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-tasks" aria-label="全选可催稿任务"></th><th>作者</th><th>栏目 / 轮次</th><th>已交 / 应交</th><th>截止日期</th><th>情况</th><th>已交稿件</th></tr></thead><tbody>
+{% for task in tasks %}<tr><td>{% if task.submitted < task.quota and task.round.start <= today and task.author.active %}<input type="checkbox" name="tasks" value="{{ task.pk }}" aria-label="选择 {{ task.author.name }} 的 {{ task.round.campaign.channel.name }} 任务">{% endif %}</td>
+<td><strong>{{ task.author.name }}</strong></td><td>{{ task.round.campaign.channel.name }}<small>{{ task.round.start|date:"m-d" }} 至 {{ task.round.end|date:"m-d" }}</small></td><td>{{ task.submitted }} / {{ task.quota }}{% if task.submitted > task.quota %}<small>超额</small>{% endif %}</td>
+<td>{{ task.due|date:"Y-m-d" }}<small>23:59</small></td><td>{% if task.submitted >= task.quota %}<span class="pill blue">✓ 已交齐</span>{% if task.on_time < task.quota %}<small>含逾期补交</small>{% endif %}{% elif task.due < today %}<span class="pill red">已逾期</span>{% elif task.submitted %}<span class="pill amber">部分完成</span>{% else %}<span class="pill amber">未交</span>{% endif %}</td>
+<td>{% for work in task.manuscripts.all %}<a class="block compact" href="{% url 'manuscript' work.pk %}">{{ work.title|truncatechars:27 }}</a>{% empty %}—{% endfor %}</td></tr>
+{% empty %}<tr><td colspan="7" class="empty">没有符合条件的征稿任务。</td></tr>{% endfor %}</tbody></table></div></section></form>
+<section class="panel section-gap"><div class="panel-head"><h2>近期催稿记录</h2></div>
+<div class="table-wrap"><table><thead><tr><th>作者</th><th>操作人</th><th>发送时间</th><th>结果</th></tr></thead><tbody>{% for item in batches %}<tr><td>{{ item.author.name }}</td><td>{{ item.actor.label }}</td><td>{{ item.sent_at|date:"Y-m-d H:i"|default:"—" }}</td><td>{% if item.state == 'sent' %}<span class="pill blue">{% if demo %}已存入测试发件箱{% else %}已发送{% endif %}</span>{% elif item.state == 'failed' %}<a class="accent" href="{% url 'reminder_batch' item.batch %}">失败 · 查看记录</a>{% else %}发送处理中{% endif %}</td></tr>{% empty %}<tr><td colspan="4" class="empty">暂无发送记录。</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

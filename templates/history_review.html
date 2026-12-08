@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><a class="back" href="{% url 'manuscripts' %}">← 稿件库</a><h1>历史存稿盘点</h1><p>确认可用的旧稿后，系统将其纳入排期。</p></div>
+<form method="post">{% csrf_token %}
+<section class="panel"><div class="panel-head"><h2>待盘点旧稿</h2></div>
+<div class="table-wrap"><table><thead><tr><th>选择</th><th>标题</th><th>作者 / 栏目</th><th>收件日</th><th>主稿</th></tr></thead><tbody>
+{% for work in items %}<tr><td><input type="checkbox" name="works" value="{{ work.pk }}" aria-label="选择 {{ work.title }}"></td><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a></td><td>{{ work.author.name }}<small>{{ work.channel.name }}</small></td><td>{{ work.first_received|date:"Y-m-d" }}</td><td>{% include "parts/word.html" %}</td></tr>{% empty %}<tr><td colspan="5" class="empty">没有待盘点旧稿。<a href="{% url 'inbox' %}">检查待分拣邮件 →</a></td></tr>{% endfor %}
+</tbody></table></div>
+{% if items %}<div class="card-body fields"><div><button class="button primary" name="action" value="approve">确认为可用存稿</button></div>
+<details><summary>批量确认发表或退回大修</summary><div class="fields section-gap"><label>实际发表日期（可选）<input type="date" name="published_day" max="{{ today|date:'Y-m-d' }}"></label><div><button class="button publish" name="action" value="publish">确认选中稿件已发表</button></div>
+<label>大修意见<textarea name="note" rows="2"></textarea></label><div><button class="button danger" name="action" value="revise">退回选中稿</button></div></div></details>
+</div>{% endif %}</section></form>{% endblock %}

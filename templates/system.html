@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row"><div><h1>系统管理</h1><p>管理账号、投稿邮箱和后台任务</p></div><a class="button primary" href="{% url 'settings_new' 'accounts' %}">＋ 开设账号</a></div>
+<div class="stat-strip triple">
+<a href="{% url 'settings_list' 'accounts' %}" class="stat"><span>启用账号</span><strong>{{ accounts }}</strong><small>个</small></a>
+<a href="{% url 'mail' %}" class="stat stat-text"><span>收件服务</span><strong>{% if demo %}样例邮件{% elif config.last_error %}同步异常{% elif config.enabled %}已启用{% else %}未启用{% endif %}</strong><small>{% if config.last_sync %}最近同步 {{ config.last_sync|date:"m-d H:i" }}{% else %}暂无同步记录{% endif %}</small></a>
+<div class="stat stat-text"><span>后台任务</span><strong>{% if config.worker_error %}有异常{% elif config.last_worker %}运行中{% else %}等待启动{% endif %}</strong><small>{{ config.last_worker|date:"m-d H:i" }}</small></div></div>
+{% if config.last_error %}<p class="notice error">{{ config.last_error }}</p>{% endif %}{% if config.worker_error %}<p class="notice error">{{ config.worker_error }}</p>{% endif %}
+<div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>近期操作</h2><a href="{% url 'audit' %}">完整记录 →</a></div>
+<div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>操作</th></tr></thead><tbody>{% for entry in history %}<tr><td>{{ entry.at|date:"m-d H:i" }}</td><td>{{ entry.actor.label|default:"系统" }}</td><td>{{ entry.action }}{% if entry.manuscript %}<small>{{ entry.manuscript.title }}</small>{% endif %}</td></tr>{% empty %}<tr><td colspan="3">暂无操作记录</td></tr>{% endfor %}</tbody></table></div></section>
+<aside class="stack"><section class="panel task-panel"><div class="panel-head"><h2>投稿邮箱</h2><a href="{% url 'mail' %}">配置 →</a></div><p class="card-copy">{{ config.email|default:"正式邮箱尚未配置" }}</p>{% if demo %}<p class="card-copy muted">本机收件使用样例，催稿邮件保存在测试发件箱。</p>{% endif %}</section>
+<section class="panel task-panel"><div class="panel-head"><h2>备份状态</h2></div>{% for path in backups %}<p class="card-copy">{{ path.name }}</p>{% empty %}<p class="card-copy muted">暂无备份记录。</p>{% endfor %}</section></aside></div>
+{% endblock %}
