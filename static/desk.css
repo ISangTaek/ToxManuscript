@@ -329,3 +329,6 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .backup-disk li { margin:5px 0; }
 .stack > .issue-block { margin-top:18px; padding-top:24px; border-top:1px solid var(--line); }
 .issue-block p { overflow-wrap:anywhere; }
+
+.disk-capacity { background:#f4f3ef; padding:9px 11px; border-radius:4px; margin:10px 0; font-size:13px; }
+.disk-capacity small { display:block; font-size:11px; margin-top:4px; }

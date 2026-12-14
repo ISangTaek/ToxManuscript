@@ -109,13 +109,29 @@ def slot_items():
                                       "manuscript__channel")
 
 
+def disk_capacity():
+    path = settings.DATA_DIR / "backups" / ".capacity"
+    try:
+        with path.open(encoding="ascii") as stream:
+            from os import fstat
+            updated = datetime.fromtimestamp(fstat(stream.fileno()).st_mtime, tz=timezone.get_current_timezone())
+            if timezone.now() - updated > timedelta(minutes=3):
+                return {}
+            return {mount: dict(used=int(used), free=int(free), updated=updated)
+                    for mount, used, free in (line.split() for line in stream)}
+    except (OSError, ValueError, OverflowError):
+        return {}
+
+
 def backup_status():
     inventory = settings.DATA_DIR / "backups" / ".inventory"
+    capacity = disk_capacity()
     disks = []
     try:
         for line in inventory.read_text(encoding="utf8").splitlines():
             if line.startswith("/"):
-                disk = dict(path=line, files=[], size=0, unavailable=False)
+                disk = dict(path=line, files=[], size=0, unavailable=False,
+                            space=capacity.get("/" + line.split("/")[1]))
                 disks.append(disk)
             elif not disks:
                 return None

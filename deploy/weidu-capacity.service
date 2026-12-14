@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect Weidu disk capacity
+RequiresMountsFor=/srv/weidu-editorial/data/backups
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/weidu-editorial/deploy/disk-status.sh
+ProtectSystem=strict
+ReadWritePaths=/srv/weidu-editorial/data/backups
+NoNewPrivileges=yes
