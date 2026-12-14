@@ -8,4 +8,5 @@
 {% if items %}<div class="card-body fields"><div><button class="button primary" name="action" value="approve">确认为可用存稿</button></div>
 <details><summary>批量确认发表或退回大修</summary><div class="fields section-gap"><label>实际发表日期（可选）<input type="date" name="published_day" max="{{ today|date:'Y-m-d' }}"></label><div><button class="button publish" name="action" value="publish">确认选中稿件已发表</button></div>
 <label>大修意见<textarea name="note" rows="2"></textarea></label><div><button class="button danger" name="action" value="revise">退回选中稿</button></div></div></details>
-</div>{% endif %}</section></form>{% endblock %}
+</div>{% endif %}</section></form>{% include "parts/pager.html" with page=items %}
+{% endblock %}

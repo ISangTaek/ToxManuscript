@@ -94,8 +94,18 @@ if (mailCollection) {
   const message = mailCollection.querySelector("[data-collection-message]");
   const done = mailCollection.querySelector("button");
   mailCollection.showModal();
-  mailCollection.addEventListener("close", () => window.location.reload());
+  window.setTimeout(() => {
+    if (mailCollection.open && done.disabled) {
+      done.disabled = false;
+      done.textContent = "后台继续收件，稍后查看";
+    }
+  }, 30000);
+  mailCollection.addEventListener("close", () => {
+    if (done.textContent.includes("后台继续")) mailCollection.remove();
+    else window.location.reload();
+  });
   async function checkMailCollection() {
+    if (!mailCollection.open) return;
     try {
       const response = await fetch(mailCollection.dataset.mailCollection, { cache: "no-store" });
       if (response.redirected) {
@@ -108,6 +118,7 @@ if (mailCollection) {
           message.textContent = status.error ? "收件中断，请查看邮箱状态。" :
             (status.passed ? `收件完成，自动盘点通过 ${status.passed} 篇。` : "收件完成。");
           done.disabled = false;
+          done.textContent = "返回稿件库";
           return;
         }
         message.textContent = status.phase === "inventory" ? "自动盘点中……" : "正在增量收件……";
@@ -131,6 +142,11 @@ for (const revision of document.querySelectorAll('select[name="revision"]')) {
 
 const calendar = document.querySelector("[data-calendar]");
 if (calendar) {
+  const switcher = document.querySelector("[data-week]");
+  switcher.addEventListener("click", () => {
+    const weekly = calendar.classList.toggle("wide-week");
+    switcher.textContent = weekly ? "按天查看" : "切换周视图";
+  });
   const dialog = calendar.querySelector("dialog");
   const select = document.querySelector("#move-select");
   const selectLabel = document.querySelector("#move-select-label");

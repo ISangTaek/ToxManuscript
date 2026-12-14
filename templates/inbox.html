@@ -10,4 +10,5 @@
 <div class="panel table-wrap"><table><thead><tr><th>邮件主题</th><th>投稿邮箱</th><th>收件时间</th><th>分拣情况</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>
 {% for item in mail %}<tr><td><a class="table-title" href="{% url 'triage' item.pk %}">{{ item.subject }}</a>{% if item.historical %}<small>历史邮件</small>{% endif %}</td><td>{{ item.sender|default:"未知" }}</td><td>{{ item.received|date:"m-d H:i" }}</td><td>{% if item.state == 'pending' %}<span class="pill amber">{{ item.reason|default:"尚有附件待核对" }}</span>{% else %}{{ item.get_state_display }}{% endif %}</td><td><a href="{% url 'triage' item.pk %}">打开 →</a></td></tr>
 {% empty %}<tr><td colspan="5" class="empty">这里还没有邮件。</td></tr>{% endfor %}
-</tbody></table></div>{% endblock %}
+</tbody></table></div>{% include "parts/pager.html" with page=mail %}
+{% endblock %}

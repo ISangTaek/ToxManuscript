@@ -39,6 +39,7 @@
 {% for draft in entries %}
 <details class="attachment-triage" id="word-{{ draft.attachment.pk }}" {% if draft.selected %}open{% endif %}>
   <summary>{{ draft.attachment.name }}</summary>
+  {% include "parts/excerpt.html" with excerpt=draft.excerpt %}
   {% include "parts/triage_form.html" with draft=draft %}
 </details>
 {% endfor %}

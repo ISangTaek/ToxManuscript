@@ -1,5 +1,9 @@
 {% extends "base.html" %}{% block content %}
 <div class="intro"><h1>操作记录</h1><p>按操作人查看登录、下载和编务变更。相邻操作间隔超过 30 分钟时另起一组。</p></div>
+<form class="toolbar filter"><select aria-label="操作人" name="actor"><option value="">全部操作人</option>{% for a in actors %}<option value="{{ a.pk }}" {% if request.GET.actor == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.label }}</option>{% endfor %}</select>
+<select aria-label="操作" name="action"><option value="">全部操作</option>{% for a in actions %}<option {% if request.GET.action == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+<input name="q" placeholder="稿件标题" value="{{ request.GET.q }}"><input name="start" type="date" aria-label="开始" value="{{ request.GET.start }}">至<input name="end" type="date" aria-label="结束" value="{{ request.GET.end }}"><button class="button">筛选</button><a href="{% url 'audit' %}">清除</a></form>
+{% if page.has_other_pages %}<p class="muted">按本页记录分组，同一时段可能跨页。</p>{% endif %}
 <div class="stack">
   {% for group in groups %}
   <section class="panel audit-group">
@@ -10,7 +14,7 @@
     {% for session in group.sessions %}
     <details class="audit-session">
       <summary>
-        <strong>{{ session.last.at|date:"Y-m-d H:i" }}{% if session|length > 1 %} 至 {{ session.0.at|date:"m-d H:i" }}{% endif %}</strong>
+        <strong>{% with first=session|last %}{{ first.at|date:"Y-m-d H:i" }}{% endwith %}{% if session|length > 1 %} 至 {{ session.0.at|date:"m-d H:i" }}{% endif %}</strong>
         <span>{{ session|length }} 条 · 最近：{{ session.0.action }}</span>
       </summary>
       <div class="table-wrap"><table>

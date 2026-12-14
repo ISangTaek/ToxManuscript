@@ -15,3 +15,17 @@ mv -- "data/backups/.weidu-$stamp.tar.tmp" "data/backups/weidu-$stamp.tar"
 find data/backups -maxdepth 1 -type f -name 'weidu-*.tar' -mtime +14 -delete
 printf 'Backup stored: %s\n' "data/backups/weidu-$stamp.tar"
 
+
+# Optional second disk. Fail visibly if configured but unavailable.
+key=/etc/weidu-editorial/backup.key
+if [[ -s "$key" ]]; then
+  mountpoint -q /mnt/backup
+  vault=/mnt/backup/weidu-editorial-backup
+  install -d -o root -g root -m 0700 "$vault"
+  copy="$vault/weidu-$stamp.tar.gpg"
+  gpg --batch --pinentry-mode loopback --passphrase-file "$key" --symmetric --cipher-algo AES256 --compress-algo none --output "$copy.tmp" "data/backups/weidu-$stamp.tar"
+  gpg --batch --pinentry-mode loopback --passphrase-file "$key" --decrypt "$copy.tmp" | cmp - "data/backups/weidu-$stamp.tar"
+  mv -- "$copy.tmp" "$copy"
+  find "$vault" -maxdepth 1 -type f -name 'weidu-*.tar.gpg' -mtime +30 -delete
+  echo "Encrypted second copy verified"
+fi

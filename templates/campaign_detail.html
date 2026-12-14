@@ -3,4 +3,5 @@
 <section class="panel"><div class="panel-head"><h2>作者任务</h2><span>已生成 {{ rounds|length }} 轮（最近 25 轮）</span></div>
 <div class="table-wrap"><table><thead><tr><th>轮次</th><th>作者</th><th>已交 / 应交</th><th>截止</th><th>单期例外</th></tr></thead><tbody>
 {% for task in tasks %}<tr><td>{{ task.round.start|date:"m-d" }} 至 {{ task.round.end|date:"m-d" }}</td><td>{{ task.author.name }}</td><td>{{ task.submitted }} / {{ task.quota }}</td><td>{{ task.due|date:"Y-m-d" }}</td><td><details><summary>设置个人指标</summary><form method="post" class="fields section-gap">{% csrf_token %}<input type="hidden" name="assignment" value="{{ task.pk }}"><label>截止日期<input type="date" name="due" value="{{ task.due|date:'Y-m-d' }}" required></label><label>应交篇数<input type="number" name="quota" value="{{ task.quota }}" min="1" max="30" required></label><button class="button small">保存</button></form></details></td></tr>{% empty %}<tr><td colspan="5" class="empty">暂无任务。</td></tr>{% endfor %}</tbody></table></div></section>
+{% include "parts/pager.html" with page=tasks %}
 {% endblock %}

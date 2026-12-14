@@ -6,25 +6,25 @@
 {% if user.is_admin %}
 <div class="stat-strip triple">
 <a href="{% url 'settings_list' 'accounts' %}" class="stat"><span>启用账号</span><strong>{{ accounts }}</strong><small>个</small></a>
-<a href="{% url 'mail' %}" class="stat stat-text"><span>收件服务</span><strong>{% if demo %}样例邮件{% elif config.last_error %}同步异常{% elif config.enabled %}已启用{% else %}未启用{% endif %}</strong><small>{% if config.last_sync %}最近同步 {{ config.last_sync|date:"m-d H:i" }}{% else %}暂无同步记录{% endif %}</small></a>
-<div class="stat stat-text"><span>后台任务</span><strong>{% if config.worker_error %}有异常{% elif config.last_worker %}运行中{% else %}等待启动{% endif %}</strong><small>{{ config.last_worker|date:"m-d H:i" }}</small></div></div>
+<a href="{% url 'mail' %}" class="stat stat-text"><span>收件服务</span><strong>{% if demo %}样例邮件{% elif config.last_error %}同步异常{% elif stale %}同步延迟{% elif config.enabled %}已启用{% else %}未启用{% endif %}</strong><small>{% if config.last_sync %}最近同步 {{ config.last_sync|date:"m-d H:i" }}{% else %}暂无同步记录{% endif %}</small></a>
+<div class="stat stat-text"><span>后台任务</span><strong>{% if config.worker_error %}有异常{% elif delayed %}心跳延迟{% elif config.last_worker %}运行中{% else %}等待启动{% endif %}</strong><small>{{ config.last_worker|date:"m-d H:i" }}</small></div></div>
 {% if config.last_error %}<p class="notice error">{{ config.last_error }}</p>{% endif %}{% if config.worker_error %}<p class="notice error">{{ config.worker_error }}</p>{% endif %}
 {% endif %}
-<div class="workspace-grid">
-{% if user.is_admin %}
-<section class="panel"><div class="panel-head"><h2>近期操作</h2><a href="{% url 'audit' %}">完整记录 →</a></div>
-<div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>操作</th></tr></thead><tbody>{% for entry in history %}<tr><td>{{ entry.at|date:"m-d H:i" }}</td><td>{{ entry.actor.label|default:"系统" }}</td><td>{{ entry.action }}{% if entry.manuscript %}<small>{{ entry.manuscript.title }}</small>{% endif %}</td></tr>{% empty %}<tr><td colspan="3">暂无操作记录</td></tr>{% endfor %}</tbody></table></div></section>
-{% else %}
+<div class="workspace-grid"><div class="stack">
 <section class="panel">
-  <div class="panel-head"><h2>常用入口</h2></div>
-  {% if user.can_manage %}
-  <a class="compact-work" href="{% url 'supply_dashboard' %}"><span><strong>供稿总览</strong><small>查看各栏目的交稿进度和存稿缺口</small></span><span aria-hidden="true">→</span></a>
-  {% endif %}
-  <a class="compact-work" href="{% url 'editor_dashboard' %}"><span><strong>今日编务</strong><small>查看今日发布和我负责的稿件</small></span><span aria-hidden="true">→</span></a>
-  <a class="compact-work" href="{% url 'inbox' %}"><span><strong>收件与分拣</strong><small>{{ pending_mail_count }} 封邮件待分拣</small></span><span aria-hidden="true">→</span></a>
-  <a class="compact-work" href="{% url 'calendar' %}"><span><strong>发布日历</strong><small>查看和调整近期发布安排</small></span><span aria-hidden="true">→</span></a>
+<div class="panel-head"><div><h2>今日编务</h2><span>{{ slots|length }} 个发布位 · {{ todo }} 项待处理</span></div><a href="{% url 'editor_dashboard' %}">查看今日 →</a></div>
+{% for slot in slots %}{% with work=slot.manuscript %}
+<a class="compact-work" href="{% if work %}{% url 'manuscript' work.pk %}{% else %}{% url 'calendar' %}{% endif %}"><span><strong>{{ work.title|default:slot.channel.name }}</strong><small>{{ slot.channel.name }} · {{ work.editor.label|default:"未认领" }}</small></span>{% if work %}{% include "parts/status.html" %}{% else %}<span class="pill red">缺稿</span>{% endif %}</a>
+{% endwith %}{% empty %}<p class="empty">今天没有发布计划。</p>{% endfor %}
+<div class="toolbar card-body"><a class="button small" href="{% url 'manuscripts' %}?mine=1">我的稿件 {{ mine }}</a><a class="button small" href="{% url 'inbox' %}">待分拣 {{ pending_mail_count }}{% if issues %} · 异常 {{ issues }}{% endif %}</a><a class="button small" href="{% url 'manuscripts' %}?state=review">待盘点 {{ pending_review_count }}</a></div>
 </section>
-{% endif %}
+<section class="panel"><div class="panel-head"><h2>未来七天缺口</h2><a href="{% url 'calendar' %}">发布日历 →</a></div>
+{% for slot in gaps %}<a class="compact-work" href="{% url 'calendar' %}?date={{ slot.day|date:'Y-m-d' }}"><strong>{{ slot.day|date:"m 月 d 日" }} · {{ slot.channel.name }}</strong><span class="pill red">缺稿</span></a>{% empty %}<p class="card-body muted">未来七天的发布位均已安排。</p>{% endfor %}</section>
+<section class="panel"><div class="panel-head"><h2>{% if online %}线上征稿{% else %}线下通知收稿{% endif %}</h2>{% if user.can_manage %}<a href="{% url 'matrix' %}">交稿矩阵 →</a>{% endif %}</div>
+<p class="card-body">{% if online %}<a href="{% url 'progress' %}?missing=1">查看待交任务{% if user.can_manage %} · {{ missing }} 项{% endif %}</a>{% else %}线上征稿尚未开始。来稿正常登记和排期，暂不计算欠稿。{% endif %}{% if user.can_manage %}　<a href="{% url 'supply_dashboard' %}">供稿总览 →</a>{% endif %}</p></section>
+{% if user.is_admin %}<section class="panel"><div class="panel-head"><h2>近期操作</h2><a href="{% url 'audit' %}">完整记录 →</a></div>
+{% for entry in history %}<p class="compact-work"><span>{{ entry.actor.label|default:"系统" }} · {{ entry.action }}</span><small>{{ entry.at|date:"m-d H:i" }}</small></p>{% endfor %}</section>{% endif %}
+</div>
 <aside class="stack home-aside">
   {% include "parts/announcement_board.html" %}
   {% if user.is_admin %}

@@ -1,0 +1,3 @@
+<details class="excerpt"><summary>Word 正文预览</summary>
+{% for p in excerpt %}<p>{{ p|truncatechars:800 }}</p>{% empty %}<p>暂无可提取的文字，旧版 DOC 和图片稿请核对原件。</p>{% endfor %}
+{% if excerpt %}<small>仅显示当前 DOCX 开头最多 8 段，不改变排版状态。</small>{% endif %}</details>

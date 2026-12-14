@@ -4,7 +4,7 @@
 <a href="#today" class="stat"><span>今日发布位</span><strong>{{ slots|length }}</strong><small>个</small></a>
 <a href="#today" class="stat"><span>今日仍需处理</span><strong class="{% if unready %}accent{% endif %}">{{ unready }}</strong><small>项</small></a>
 <a href="{% url 'inbox' %}" class="stat"><span>待分拣邮件</span><strong>{{ sort_count }}</strong><small>封</small></a>
-<a href="#mine" class="stat"><span>我认领的稿件</span><strong>{{ my_works|length }}</strong><small>篇</small></a>
+<a href="#mine" class="stat"><span>我认领的稿件</span><strong>{{ mine_count }}</strong><small>篇</small></a>
 </div>
 <div class="workspace-grid">
 <section class="panel" id="today"><div class="panel-head"><div><h2>今日发布</h2><span>按栏目查看排版进度</span></div><time>{{ today|date:"m.d" }}</time></div>
@@ -15,7 +15,7 @@
 </article>{% endwith %}
 {% empty %}<p class="empty">今天没有发布任务。</p>{% endfor %}</section>
 <aside class="stack">
-<section class="panel task-panel" id="mine"><div class="panel-head"><h2>我的排版</h2><a href="{% url 'manuscripts' %}">稿件库 →</a></div>
+<section class="panel task-panel" id="mine"><div class="panel-head"><h2>我的排版</h2><a href="{% url 'manuscripts' %}?mine=1">查看我的全部 →</a></div>
 {% for work in my_works %}<a class="compact-work" href="{% url 'manuscript' work.pk %}"><span><strong>{{ work.title }}</strong><small>{{ work.channel.name }}{% if work.slot %} · {{ work.slot.day|date:"n/j" }}{% endif %}</small></span>{% include "parts/status.html" %}</a>{% empty %}<p class="empty">暂无已认领稿件。</p>{% endfor %}</section>
 <section class="panel mail-callout"><div class="panel-head"><h2>投稿邮箱</h2><span class="dot" aria-hidden="true"></span></div><p>{% if config.last_sync %}最近收件 {{ config.last_sync|date:"m-d H:i" }}{% else %}尚未同步{% endif %}</p>
 {% if config.last_error %}<p class="accent">同步异常，请联系管理员。</p>{% endif %}<a href="{% url 'inbox' %}">处理待分拣邮件 <span aria-hidden="true">→</span></a></section>

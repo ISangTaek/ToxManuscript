@@ -550,6 +550,17 @@ class WorkflowTests(TestCase):
         self.assertEqual(self.campaign.rounds.first().assignments.get().quota, 2)
 
 
+    def test_offline_intake_without_active_campaign(self):
+        Campaign.objects.update(active=False)
+        self.client.force_login(self.chief)
+        page = self.client.get("/progress/")
+        self.assertContains(page, "线下通知收稿")
+        self.assertNotContains(page, "预览催稿邮件")
+        self.assertContains(self.client.get("/matrix/"), "不计算欠稿")
+        self.client.post("/reminders/", {"tasks": list(Assignment.objects.values_list("pk", flat=True))})
+        self.assertFalse(Reminder.objects.exists())
+
+
 class AdministrationTests(TestCase):
     @classmethod
     def setUpTestData(cls):

@@ -42,7 +42,7 @@
       <h3>{{ notice.title }}</h3>
       <p class="announcement-body">{{ notice.body }}</p>
       <div class="toolbar">
-        <span class="muted">{{ notice.recipient_count }} 个接收账户</span>
+        <details><summary>{{ notice.read_count }} / {{ notice.recipient_count }} 已读</summary>{% for d in notice.deliveries.all %}<p>{{ d.recipient.label }} · {{ d.read_at|date:"m-d H:i"|default:"未读" }}</p>{% endfor %}</details>
         {% if not notice.withdrawn_at %}
         <details>
           <summary>撤下公告</summary>
