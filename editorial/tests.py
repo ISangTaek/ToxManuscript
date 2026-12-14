@@ -254,6 +254,25 @@ class WorkflowTests(TestCase):
         response.close()
         self.assertTrue(Audit.objects.filter(actor=self.editor, action="下载邮件附件", detail__contains="配图.png").exists())
 
+    def test_issue_and_manual_order_survive_refresh(self):
+        works = [self.sample(f"稿件{i}", i)[0] for i in range(5)]
+        day = works[0].slot
+        next_slot = works[1].slot
+        self.client.post(reverse("manuscript",args=[works[0].pk]), {"action":"issue", "slot_id":day.pk})
+        day.refresh_from_db()
+        self.assertEqual(day.manuscript.state,"published")
+        self.assertEqual(day.manuscript_id,works[0].pk)
+        self.assertEqual(Slot.objects.get(pk=next_slot.pk).manuscript_id,works[1].pk)
+        form = {"version":System.current().calendar_version, "work":works[1].pk, "target":works[3].slot.pk}
+        expected = self.client.post("/calendar/move/",form).json()["changes"]
+        self.assertEqual(self.client.post("/calendar/move/",dict(form,commit=1)).json()["changes"],expected)
+        def order():
+            return list(Slot.objects.filter(channel=self.channel).values_list("manuscript_id",flat=True)[:5])
+        target = [works[i].pk for i in (0,2,3,1,4)]
+        self.assertEqual(order(),target)
+        refresh_channel(self.channel, System.current())
+        self.assertEqual(order(),target)
+
     def test_confirm_published_frees_slot_and_moves_manuscript_to_archive(self):
         work, _ = self.sample("已发表样稿")
         successor, _ = self.sample("后续排期样稿", 1)

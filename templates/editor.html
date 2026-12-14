@@ -11,7 +11,7 @@
 {% for slot in slots %}{% with work=slot.manuscript %}<article class="dispatch">
 <div class="dispatch-info"><div class="article-meta"><span class="tag {{ slot.channel.tone }}">{{ slot.channel.name }}</span>{% if work %}{% include "parts/status.html" %}{% else %}<span class="pill red">缺稿</span>{% endif %}</div>
 {% if work %}<a class="story" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><div class="muted compact">作者 {{ work.author.name }} <span class="inline-divider">/</span> 编辑 {{ work.editor.label|default:"未认领" }}</div>
-{% else %}<div class="story">此发布位等待补稿</div><div class="muted compact">收到有效稿件后会自动补位</div>{% endif %}</div>
+{% include "parts/issue.html" %}{% else %}<div class="story">此发布位等待补稿</div><div class="muted compact">收到有效稿件后会自动补位</div>{% endif %}</div>
 </article>{% endwith %}
 {% empty %}<p class="empty">今天没有发布任务。</p>{% endfor %}</section>
 <aside class="stack">

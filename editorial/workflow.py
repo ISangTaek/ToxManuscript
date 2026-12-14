@@ -134,16 +134,39 @@ def refresh_channel(channel, system):
     manuscripts = list(Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
                        .exclude(slot__in=marked_past_slots(channel, today)).order_by("queue_time", "pk"))
     slots = future_slots(channel, today, len(manuscripts))
-    ids = {work.pk for work in manuscripts}
-    anchors = {slot.manuscript_id for slot in slots if slot.manual and slot.manuscript_id in ids}
-    queue = iter(work.pk for work in manuscripts if work.pk not in anchors)
-    plan = {}
-    for slot in slots:
-        pinned = slot.manual and slot.manuscript_id in anchors
-        plan[slot.pk] = (slot.manuscript_id if pinned else next(queue, None), pinned)
+    plan = schedule(slots, [work.pk for work in manuscripts])
     if apply_slots(slots, plan) or obsolete:
         system.calendar_version += 1
         system.save(update_fields=["calendar_version"])
+
+
+def schedule(slots, ordered_ids, moving=None, target=None):
+    """Manual positions are anchors. Refill all other dates in receipt order."""
+    valid = set(ordered_ids)
+    dates = [s.pk for s in slots]
+    anchors = {s.pk: s.manuscript_id for s in slots
+               if s.manual and s.manuscript_id in valid and s.manuscript_id != moving}
+    if moving is not None:
+        index = dates.index(target.pk)
+        source = next((i for i, s in enumerate(slots) if s.manuscript_id == moving), None)
+        # When moving backwards in the queue, pull intervening manual cards forward.
+        if source is not None and source < index and target.manuscript_id:
+            for i in range(source + 1, index + 1):
+                if dates[i] in anchors:
+                    anchors[dates[i - 1]] = anchors.pop(dates[i])
+        elif target.manuscript_id != moving:
+            end = next((i for i in range(index, len(slots))
+                        if slots[i].manuscript_id in (None, moving)), None)
+            if end is None:
+                raise ValidationError("后续没有可顺延的位置。")
+            for i in range(end - 1, index - 1, -1):
+                if dates[i] in anchors:
+                    anchors[dates[i + 1]] = anchors.pop(dates[i])
+        anchors[target.pk] = moving
+    fixed = set(anchors.values())
+    queue = iter(pk for pk in ordered_ids if pk not in fixed)
+    return {pk: (anchors[pk], True) if pk in anchors else (next(queue, None), False)
+            for pk in dates}
 
 
 def insertion_plan(manuscript, target):
@@ -153,30 +176,14 @@ def insertion_plan(manuscript, target):
     if target.manuscript_id and target.manuscript.state == Manuscript.State.PUBLISHED:
         raise ValidationError("已发布位置不能插稿。")
     source = Slot.objects.filter(manuscript=manuscript).first()
-    slots = future_slots(manuscript.channel, today, target=target.day)
-    plan = {slot.pk: (slot.manuscript_id, slot.manual) for slot in slots}
-    if source:
-        if source.pk not in plan:
-            slots.append(source)
+    ids = list(Manuscript.objects.filter(channel=manuscript.channel, state__in=AVAILABLE)
+               .exclude(slot__in=marked_past_slots(manuscript.channel, today).exclude(manuscript=manuscript))
+               .order_by("queue_time", "pk").values_list("pk", flat=True))
+    slots = future_slots(manuscript.channel, today, len(ids), target.day)
+    plan = schedule(slots, ids, manuscript.pk, target)
+    if source and source.day < today:
+        slots.append(source)
         plan[source.pk] = (None, False)
-    # Fill the first hole after the insertion; an earlier source hole is
-    # compacted with its successors up to the selected destination.
-    carry = (manuscript.pk, True)
-    prefix = [slot for slot in slots if slot.day < target.day and slot.day >= today]
-    if source and source in prefix:
-        occupied = [plan[slot.pk] for slot in prefix if plan[slot.pk][0]]
-        for index, slot in enumerate(prefix):
-            plan[slot.pk] = occupied[index] if index < len(occupied) else (None, False)
-    for slot in slots:
-        if slot.day < target.day:
-            continue
-        was = plan[slot.pk]
-        plan[slot.pk] = carry
-        if was[0] is None:
-            break
-        carry = was
-    else:
-        raise ValidationError("后续没有可顺延的位置。")
     return slots, plan
 
 
@@ -203,7 +210,8 @@ def file_manuscript(incoming, attachment, author, channel, title, actor, system,
         work = revision
         work.state = Manuscript.State.PENDING
         work.queue_time = incoming.received
-        work.save(update_fields=["state", "queue_time"])
+        work.editor = None
+        work.save(update_fields=["state", "queue_time", "editor"])
         number = (work.versions.first().number if work.versions.exists() else 0) + 1
     else:
         work = Manuscript.objects.create(title=title, author=author, channel=channel,

@@ -9,24 +9,37 @@
 </div><aside class="stack">
 <section class="panel"><div class="panel-head"><h2>编务操作</h2></div><div class="card-body stack">
 <dl class="metadata"><dt>作者</dt><dd>{{ work.author.name }}</dd><dt>笔名</dt><dd>{{ work.author.pen }}</dd><dt>主邮箱</dt><dd>{{ work.author.email }}</dd><dt>负责编辑</dt><dd>{{ work.editor.label|default:"未认领" }}</dd>
-{% if work.state == 'ready' %}<dt>排版记录</dt><dd>已排版并保存到公众号</dd>{% endif %}
+{% if work.state == 'ready' %}<dt>排版记录</dt><dd>已排版并保存到公众号（认领时自动标记）</dd>{% endif %}
 {% if work.state == 'published' %}
 <dt>实际发表</dt><dd>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}{% if work.article_url %} · <a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% endif %}</dd>
 {% else %}
 <dt>推荐日期</dt><dd>{% if work.slot %}<a href="{% url 'calendar' %}?date={{ work.slot.day|date:'Y-m-d' }}">{{ work.slot.day|date:"Y-m-d" }}</a>{% else %}未排期{% endif %}</dd>
 {% endif %}
 </dl>
+{% include "parts/issue.html" %}
+{% if work.state == "published" and user.can_manage %}
+<details><summary>补录发表信息</summary><form class="fields section-gap" method="post">{% csrf_token %}
+<label>实际发表日<input type="date" name="published_day" value="{{ work.published_at|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" {% if work.slot %}readonly{% endif %}></label>
+<label>文章链接<input name="article_url" type="url" value="{{ work.article_url }}"></label>
+<button class="button" name="action" value="metadata">保存发表信息</button></form></details>
+<details><summary>撤销误归档</summary><form method="post" class="fields section-gap">{% csrf_token %}
+<p>恢复为未认领的待排版稿，按收件时间重排本栏目。</p>
+<label>恢复原因<input required name="reason"></label><button class="button danger" name="action" value="restore">确认恢复</button></form></details>
+{% endif %}
 {% if work.state == 'review' %}
 <form method="post" class="toolbar">
   {% csrf_token %}
   <button class="button primary" name="action" value="approve">确认为可用存稿</button>
 </form>
 {% endif %}
+{% if user.can_manage and work.state == 'ready' or user.can_manage and work.state == 'working' %}
+<details><summary>交接排版</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>接手编辑<select name="editor" required>{% for account in editors %}{% if account.pk != work.editor_id %}<option value="{{ account.pk }}">{{ account.label }}</option>{% endif %}{% endfor %}</select></label><button name="action" value="handover" class="button">确认交接</button></form></details>
+{% endif %}
 {% if can_download %}
 <form method="post" action="{% url 'manuscript' work.pk %}" class="fields" data-claim-form>
   {% csrf_token %}
   <input type="hidden" name="action" value="claim">
-  <div><button class="button primary" type="submit" aria-describedby="claim-help">认领排版</button></div>
+  <div><button class="button primary" type="submit" aria-describedby="claim-help">{% if work.state == "ready" %}重新下载当前稿{% else %}认领排版{% endif %}</button></div>
   <small id="claim-help" class="muted">{% if work.state == 'ready' %}重新下载当前 Word。{% else %}下载 Word 文档并开始排版。系统将自动标记已排版，正文请在公众号内保存。{% endif %}</small>
   <p class="muted" role="status" data-claim-status hidden></p>
 </form>
@@ -36,14 +49,14 @@
 <details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
 {% if work.state != 'published' %}
 <form method="post" class="fields">{% csrf_token %}
-  <details><summary>填写发表信息（可选）</summary><div class="fields section-gap">
+  <details><summary>历史旧文归档</summary><p class="muted">此操作会释放原发布位，后稿可能提前。</p><details><summary>填写发表信息（可选）</summary><div class="fields section-gap">
     <label>实际发表日期<input type="date" name="published_day" max="{{ today|date:'Y-m-d' }}"></label>
     <label>公众号文章链接<input type="url" name="article_url" maxlength="200"></label>
   </div></details>
   <div class="toolbar">
     <button class="button publish small" name="action" value="publish" aria-describedby="publish-help">这是已发表的旧文</button>
     <span id="publish-help" class="muted">此稿件会收入已发表并不会纳入未来排期</span>
-  </div>
+  </div></details>
 </form>
 {% endif %}
 </div></section>

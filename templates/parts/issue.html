@@ -1,0 +1,7 @@
+{% if work.slot and work.slot.day <= today and work.state != 'published' %}
+<details class="issue"><summary class="button primary">确认本期已发表</summary>
+<form class="fields section-gap" method="post" action="{% url 'manuscript' work.pk %}">{% csrf_token %}
+<input type="hidden" name="slot_id" value="{{ work.slot.pk }}">
+<p>确认《{{ work.title }}》已于 {{ work.slot.day|date:"Y-m-d" }} 发表？该发布位将保留，后稿不提前。</p>
+<label>文章链接（可选）<input name="article_url" type="url" maxlength="200"></label>
+<button class="button primary" name="action" value="issue">确认并保留发布位</button></form></details>{% endif %}
