@@ -115,7 +115,7 @@ class CampaignForm(forms.ModelForm):
     class Meta:
         model = Campaign
         fields = ("channel", "name", "start", "cadence", "monthly_day", "quota",
-                  "group", "authors", "continuous", "active")
+                  "group", "authors", "continuous", "rotation_size", "active")
         widgets = {"start": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
                    "authors": forms.CheckboxSelectMultiple}
         help_texts = {"group": "设定分组或勾选指定人员，二选一。成员调整在下一次生成轮次时生效。"}
@@ -124,6 +124,9 @@ class CampaignForm(forms.ModelForm):
         data = super().clean()
         if bool(data.get("group")) == bool(data.get("authors")):
             raise forms.ValidationError("请选择一个供稿分组，或勾选指定人员。")
+        data["rotation_size"] = data.get("rotation_size") or 0
+        if data["rotation_size"] and (data.get("cadence") != "month" or not data.get("continuous")):
+            self.add_error("rotation_size", "请选择每月且连续征稿，或将轮转人数设为 0。")
         if end_inputs := [data.get("start"), data.get("cadence"), data.get("monthly_day")]:
             if all(end_inputs) and data["start"].year < 2020:
                 self.add_error("start", "请输入 2020 年及之后的日期。")
@@ -138,10 +141,16 @@ class CampaignForm(forms.ModelForm):
         start = latest.end + timedelta(days=1) if latest else data["start"]
         end = round_end(start, data["cadence"], data["monthly_day"])
         group = data["group"]
-        members = (group.authors.all() if group else data["authors"]).filter(active=True).count()
-        matched = candidates(data["channel"], (group.authors.all() if group else data["authors"]).filter(active=True),
-                             start, end).select_related("author")
+        from .workflow import rotation
+        pool = (group.authors.all() if group else data["authors"]).filter(active=True)
+        index = self.instance.rounds.count() if latest else 0
+        people = rotation(pool, data["rotation_size"], index)
+        members = len(people)
+        matched = candidates(data["channel"], people, start, end).select_related("author")
         return {"start": start, "end": end, "members": members, "matched": matched, "latest": latest,
+                "names": "、".join(p.name for p in people),
+                "following": "、".join(p.name for p in rotation(pool, data["rotation_size"], index+1))
+                if data["rotation_size"] else "",
                 "total": members * data["quota"],
                 "next": end + timedelta(days=1) if data["continuous"] else None}
 

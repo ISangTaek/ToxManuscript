@@ -23,7 +23,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 
-from . import forms
+from . import forms, reporting
 from .classification import REMAINDER_DISMISSED, SubmissionMatcher, inventory_pending
 from .cloud_attachments import provider_links, store_word, WORD_LIMIT
 from .mailbox import encrypt_token, environment_token, mail_token, mailbox_configured, sample_mail, test_imap
@@ -831,6 +831,7 @@ def progress(request):
         tasks = [task for task in tasks if task.submitted < task.quota]
     return screen(request, "progress.html", "交稿与催稿", "progress", tasks=tasks[:400],
                   online=assignments().filter(round__campaign__active=True, round__start__lte=timezone.localdate(), round__end__gte=timezone.localdate()).exists(), scope=scope, channel=channel, channels=Channel.objects.all(),
+                  missing_people=len({task.author_id for task in tasks if task.submitted < task.quota}),
                   missing=sum(task.submitted < task.quota for task in tasks),
                   complete=sum(task.submitted >= task.quota for task in tasks),
                   total=len(tasks), missing_only=request.GET.get("missing") == "1",
@@ -923,6 +924,16 @@ def reminder_batch(request, batch):
             audit(request.user, "发送催稿" if entry.state == "sent" else "催稿发送失败", entry.recipient)
         return redirect("reminder_batch", batch=batch)
     return screen(request, "reminders.html", "催稿邮件", "progress", entries=entries.select_related("author"))
+
+
+@access("chief")
+def matrix(request):
+    return reporting.matrix(request, screen)
+
+
+@access("chief")
+def workload(request):
+    return reporting.workload(request, screen)
 
 
 @access("chief")

@@ -381,6 +381,19 @@ class WorkflowTests(TestCase):
         self.assertEqual(System.current().last_uid,42)
         self.assertEqual(MailIssue.objects.get().uid,41)
 
+    def test_monthly_rotation_and_reporting(self):
+        self.assertEqual(self.client.get("/matrix/").status_code,403)
+        self.client.force_login(self.chief)
+        from .workflow import rotation
+        extra = Author.objects.create(name="二号", pen="二号笔")
+        pool = Author.objects.all()
+        self.assertEqual(rotation(pool,1,0), [self.author])
+        self.assertEqual(rotation(pool,1,1), [extra])
+        self.assertContains(self.client.get("/matrix/"),"完整轮次")
+        self.assertContains(self.client.get("/workload/"),"旧文归档")
+        self.assertContains(self.client.get("/matrix/?month=2038-12"),"不计算欠稿")
+        self.assertIn("text/csv",self.client.get("/matrix/?export=1")["Content-Type"])
+
     def test_identical_mail_does_not_duplicate_and_same_word_needs_triage(self):
         message = EmailMessage()
         message["From"] = self.author.email

@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row"><div><h1>{{ heading }}</h1>
+<p>{% if workload %}按操作发生月份统计，各项按稿件去重。认领代表系统自动标记，重复下载不重复计数。{% elif online %}展示与所选月份相交的完整轮次，点击数字查看稿件。{% else %}该月未设线上征稿，按首次收件日统计登记稿件（含待盘点），不计算欠稿。{% endif %}</p></div></div>
+<form class="toolbar filter" method="get"><label>月份 <input name="month" type="month" value="{{ month|date:'Y-m' }}"></label>
+<button class="button">查看</button><button class="button" name="export" value="1">导出 CSV</button></form>
+<form method="post" action="{% url 'reminders' %}">{% csrf_token %}
+<section class="panel table-wrap"><table class="matrix"><thead><tr>
+{% if not workload %}<th>作者</th>{% endif %}{% for label in labels %}<th>{{ label }}</th>{% endfor %}
+{% if not workload %}<th>{% if online %}完成任务{% else %}收稿量{% endif %}</th>{% endif %}</tr></thead><tbody>
+{% if workload %}{% for row in rows %}<tr>{% for value in row %}<td>{{ value }}</td>{% endfor %}</tr>{% endfor %}
+{% else %}{% for name,values,summary in rows %}<tr><td><strong>{{ name }}</strong></td>
+{% for cell in values %}<td>{% if cell %}
+{% if online and not cell.met and cell.task.round.start <= today and cell.task.author.active %}<label class="check"><input name="tasks" type="checkbox" value="{{ cell.task.pk }}">待交</label>{% endif %}
+<details><summary class="{% if cell.met %}blue{% elif online %}accent{% endif %}">{{ cell.text }}</summary>
+{% for work in cell.works %}<a class="block" href="{% url 'manuscript' work.pk %}">{{ work.title }} · {{ work.get_state_display }}</a>{% empty %}尚无稿件{% endfor %}</details>
+{% else %}—{% endif %}</td>{% endfor %}<td>{{ summary }}</td></tr>{% endfor %}{% endif %}
+</tbody></table></section>
+{% if online %}<button class="button primary section-gap">预览勾选的催稿邮件</button>{% endif %}</form>{% endblock %}

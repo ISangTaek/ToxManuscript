@@ -37,6 +37,13 @@ def campaign_authors(campaign):
     return members.filter(active=True)
 
 
+def rotation(members, size, index):
+    people = list(members.order_by("pk"))
+    if not size or len(people) <= size:
+        return people
+    return [people[(index * size + i) % len(people)] for i in range(size)]
+
+
 def advance_campaign(campaign, today=None):
     today = today or timezone.localdate()
     latest = campaign.rounds.order_by("-start").first()
@@ -45,7 +52,7 @@ def advance_campaign(campaign, today=None):
     start = latest.end + timedelta(days=1) if latest else campaign.start
     while latest is None or start <= today:
         end = round_end(start, campaign.cadence, campaign.monthly_day)
-        people = list(campaign_authors(campaign))
+        people = rotation(campaign_authors(campaign), campaign.rotation_size, campaign.rounds.count())
         overlap = Assignment.objects.filter(
             author__in=people, round__campaign__channel=campaign.channel,
             round__start__lte=end, round__end__gte=start,
@@ -227,16 +234,26 @@ def file_manuscript(incoming, attachment, author, channel, title, actor, system,
 
 
 def stock_rows(today):
+    from django.db.models import Min
+    active = Manuscript.objects.filter(state__in=AVAILABLE)
+    grouped = active.values("channel_id").annotate(
+        scheduled=Count("id", filter=Q(slot__day__gte=today)),
+        free=Count("id", filter=Q(slot__isnull=True)),
+        expired=Count("id", filter=Q(slot__day__lt=today)),
+        ready=Count("id", filter=Q(state="ready") & (Q(slot__day__gte=today) | Q(slot__isnull=True))),
+        unready=Count("id", filter=Q(slot__day=today, state__in=AVAILABLE[:2])),
+    ).order_by()
+    counts = {r["channel_id"]: r for r in grouped}
+    vacancies = dict(Slot.objects.filter(day__gte=today, manuscript__isnull=True)
+                     .values("channel_id").annotate(first=Min("day")).order_by().values_list("channel_id","first"))
+    coverage = {row["channel_id"]: row for row in Slot.objects.filter(
+        day__gte=today, day__lt=today+timedelta(days=28)
+    ).values("channel_id").annotate(n=Count("id"), filled=Count("manuscript")).order_by()}
     result = []
     for channel in Channel.objects.all():
-        works = Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
-        slots = Slot.objects.filter(channel=channel, day__gte=today)
-        opening = slots.filter(manuscript__isnull=True).first()
-        unready = slots.filter(manuscript__state__in=AVAILABLE[:2], day=today).count()
-        result.append({"channel": channel, "total": works.count(),
-                       "scheduled": works.filter(slot__day__gte=today).count(),
-                       "unscheduled": works.exclude(slot__day__gte=today).count(),
-                       "ready": works.filter(state=Manuscript.State.READY).count(),
-                       "opening": opening, "unready": unready,
-                       "warning": opening is not None and (opening.day - today).days < channel.alert_days})
+        values = counts.get(channel.pk, dict(scheduled=0, free=0, expired=0, ready=0, unready=0))
+        day = vacancies.get(channel.pk)
+        result.append(dict(values, coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
+                           opening={"day": day} if day else None,
+                           warning=day is not None and (day - today).days < channel.alert_days))
     return result

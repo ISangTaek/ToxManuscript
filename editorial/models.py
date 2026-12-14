@@ -134,6 +134,7 @@ class Campaign(models.Model):
     name = models.CharField("征稿名称", max_length=90)
     start = models.DateField("开始日期")
     cadence = models.CharField("周期", max_length=12, choices=Cadence.choices)
+    rotation_size = models.PositiveSmallIntegerField("每月轮转人数", default=0, blank=True, help_text="仅连续月度征稿可用。留空或填 0 表示全员；按作者档案创建顺序依次轮换。")
     monthly_day = models.PositiveSmallIntegerField("每月截止日", default=15)
     quota = models.PositiveSmallIntegerField("每人篇数", default=1)
     continuous = models.BooleanField("连续征稿", default=True)
