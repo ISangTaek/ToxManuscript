@@ -7,7 +7,7 @@ compose=(docker compose --env-file .env -f deploy/compose.yaml)
 install -d -o root -g 10001 -m 0750 data/backups
 stamp="$(date +%Y%m%d-%H%M%S)"
 stage="$(mktemp -d "data/backups/.stage-$stamp.XXXXXXXX")"
-trap 'rm -f -- "$stage/weidu.dump" "$stage/files.tar.gz"; rmdir -- "$stage"' EXIT
+trap 'rm -f -- "$stage/weidu.dump" "$stage/files.tar.gz"; rmdir -- "$stage"; bash deploy/backup-status.sh' EXIT
 "${compose[@]}" exec -T db pg_dump -U weidu -d weidu -Fc > "$stage/weidu.dump"
 tar -czf "$stage/files.tar.gz" .env data/attachments gateway/caddy/pki
 tar -cf "data/backups/.weidu-$stamp.tar.tmp" -C "$stage" weidu.dump files.tar.gz

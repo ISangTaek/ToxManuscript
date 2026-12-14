@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import PurePath
 from uuid import uuid4
@@ -109,6 +109,29 @@ def slot_items():
                                       "manuscript__channel")
 
 
+def backup_status():
+    inventory = settings.DATA_DIR / "backups" / ".inventory"
+    disks = []
+    try:
+        for line in inventory.read_text(encoding="utf8").splitlines():
+            if line.startswith("/"):
+                disk = dict(path=line, files=[], size=0, unavailable=False)
+                disks.append(disk)
+            elif not disks:
+                return None
+            elif line == "unavailable":
+                disk["unavailable"] = True
+            else:
+                stamp, size, name = line.split(" ", 2)
+                disk["files"].append(dict(name=name, size=int(size),
+                    time=datetime.fromtimestamp(float(stamp), tz=timezone.get_current_timezone())))
+                disk["size"] += int(size)
+        return dict(disks=disks, total=sum(d["size"] for d in disks),
+                    updated=datetime.fromtimestamp(inventory.stat().st_mtime, tz=timezone.get_current_timezone()))
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
 @access()
 def home(request):
     today = timezone.localdate()
@@ -131,7 +154,7 @@ def home(request):
             config=config,
             accounts=Account.objects.filter(is_active=True).count(),
             history=Audit.objects.select_related("actor", "manuscript")[:7],
-            backups=sorted((settings.DATA_DIR / "backups").glob("weidu-*.tar"), reverse=True)[:5],
+            backups=backup_status(),
         )
     return screen(request, "system.html", "系统管理", "home", **values)
 

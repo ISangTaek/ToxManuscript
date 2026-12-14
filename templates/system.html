@@ -29,7 +29,14 @@
   {% include "parts/announcement_board.html" %}
   {% if user.is_admin %}
   <section class="panel task-panel"><div class="panel-head"><h2>投稿邮箱</h2><a href="{% url 'mail' %}">配置 →</a></div><p class="card-copy">{{ config.email|default:"正式邮箱尚未配置" }}</p>{% if demo %}<p class="card-copy muted">本机收件使用样例，催稿邮件保存在测试发件箱。</p>{% endif %}</section>
-  <section class="panel task-panel"><div class="panel-head"><h2>备份状态</h2></div>{% for path in backups %}<p class="card-copy">{{ path.name }}</p>{% empty %}<p class="card-copy muted">暂无备份记录。</p>{% endfor %}</section>
+  <section class="panel task-panel"><div class="panel-head"><h2>备份状态</h2>{% if backups %}<strong>已统计 {{ backups.total|filesizeformat }}</strong>{% endif %}</div>
+  {% for disk in backups.disks %}<div class="backup-disk">
+    <header><strong>{% if forloop.first %}主备份{% else %}加密副本{% endif %}</strong>{% if not disk.unavailable %}<b>{{ disk.size|filesizeformat }}</b>{% endif %}</header>
+    {% if disk.unavailable %}<small class="accent">存储目录不可用</small>{% elif disk.files %}<small class="muted">最近备份 · {{ disk.files.0.time|date:"Y-m-d H:i:s" }}</small>{% else %}<small>暂无备份文件</small>{% endif %}
+    <code>{{ disk.path }}</code>
+    {% if disk.files %}<details><summary>查看 {{ disk.files|length }} 个文件</summary><ul>{% for file in disk.files %}<li title="{{ file.name }}"><span>{{ file.time|date:"Y-m-d H:i:s" }}</span><span>{{ file.size|filesizeformat }}</span></li>{% endfor %}</ul></details>{% endif %}
+  </div>{% empty %}<p class="card-copy muted">暂无备份统计。</p>{% endfor %}
+  {% if backups %}<p class="card-copy muted">统计于 {{ backups.updated|date:"Y-m-d H:i" }}</p>{% endif %}</section>
   {% endif %}
 </aside>
 </div>
