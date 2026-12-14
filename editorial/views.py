@@ -113,11 +113,11 @@ def slot_items():
 def home(request):
     today = timezone.localdate()
     config = System.current()
-    slots = list(slot_items().filter(day=today))
+    slots = daily_slots(request.user, today)
     tasks = assignments().filter(round__campaign__active=True, round__start__lte=today, round__end__gte=today)
     pulse = config.last_worker
     values = dict(unread=announcement_deliveries(request.user).filter(read_at__isnull=True),
-        issue_works=due_works(slots), slots=slots, todo=sum(not s.manuscript or s.manuscript.state in AVAILABLE[:2] for s in slots),
+        slots=slots, todo=sum(not s.manuscript or s.manuscript.state in AVAILABLE[:2] for s in slots),
         mine=Manuscript.objects.filter(editor=request.user, state__in=AVAILABLE).count(),
         online=tasks.exists(), missing=tasks.filter(submitted__lt=F("quota")).count() if request.user.can_manage else 0,
         issues=MailIssue.objects.filter(state__in=["open","retry"]).count() +
@@ -207,19 +207,20 @@ def supply_dashboard(request):
                   missing=[task for task in tasks if task.submitted < task.quota][:10])
 
 
-def due_works(slots):
-    today = [slot.manuscript for slot in slots
-             if slot.manuscript and slot.manuscript.state in AVAILABLE]
-    overdue = works().filter(slot__day__lt=timezone.localdate(), state__in=AVAILABLE).order_by("-slot__day")
-    return today + list(overdue)
+def daily_slots(user, today):
+    slots = list(slot_items().filter(day=today))
+    for slot in slots:
+        if slot.manuscript:
+            slot.allow_claim = can_claim_download(user, slot.manuscript)
+    return slots
 
 
 @access()
 def editor_dashboard(request):
     today = timezone.localdate()
-    todays = list(slot_items().filter(day=today))
+    todays = daily_slots(request.user, today)
     mine = works().filter(editor=request.user, state__in=AVAILABLE)
-    return screen(request, "editor.html", "今日编务", "today", slots=todays, issue_works=due_works(todays),
+    return screen(request, "editor.html", "今日编务", "today", slots=todays, overdue=works().filter(slot__day__lt=today, state__in=AVAILABLE).order_by("-slot__day"),
                   sort_count=Incoming.objects.filter(state=Incoming.State.PENDING).count(),
                   mine_count=mine.count(), my_works=mine[:8],
                   unready=sum(not slot.manuscript or slot.manuscript.state in AVAILABLE[:2] for slot in todays),

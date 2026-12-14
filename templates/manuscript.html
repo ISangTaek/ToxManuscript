@@ -36,15 +36,7 @@
 {% if user.can_manage and work.state == 'ready' or user.can_manage and work.state == 'working' %}
 <details><summary>交接排版</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>接手编辑<select name="editor" required>{% for account in editors %}{% if account.pk != work.editor_id %}<option value="{{ account.pk }}">{{ account.label }}</option>{% endif %}{% endfor %}</select></label><button name="action" value="handover" class="button">确认交接</button></form></details>
 {% endif %}
-{% if can_download %}
-<form method="post" action="{% url 'manuscript' work.pk %}" class="fields" data-claim-form>
-  {% csrf_token %}
-  <input type="hidden" name="action" value="claim">
-  <div><button class="button primary" type="submit" aria-describedby="claim-help">{% if work.state == "ready" %}认领排版 · 重新下载{% else %}认领排版{% endif %}</button></div>
-  <small id="claim-help" class="muted">{% if work.state == 'ready' %}重新下载当前 Word。{% else %}下载 Word 文档并开始排版。系统将自动标记已排版，正文请在公众号内保存。{% endif %}</small>
-  <p class="muted" role="status" data-claim-status hidden></p>
-</form>
-{% endif %}
+{% include "parts/claim.html" %}
 {% if work.state == 'working' or work.state == 'ready' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
 {% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' or work.state == 'review' %}
 <details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
@@ -60,6 +52,7 @@
   </div></details>
 </form>
 {% endif %}
+{% include "parts/issue.html" with slot=work.slot %}
 </div></section>
 {% if work.state != 'review' %}<section class="panel"><div class="panel-head"><h2>交稿归期</h2></div><div class="card-body"><p>{% if work.assignment %}{{ work.assignment.round.start|date:"m-d" }} 至 {{ work.assignment.round.end|date:"m-d" }}{% else %}未计入征稿轮次{% endif %}</p>
 <details><summary>调整归期</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>归入轮次<select name="assignment"><option value="">不计入指标</option>{% for task in credit %}<option value="{{ task.pk }}" {% if task.pk == work.assignment_id %}selected{% endif %}>{{ task.round.start|date:"Y-m-d" }} 至 {{ task.round.end|date:"m-d" }}</option>{% endfor %}</select></label><label>改记原因<input name="credit_reason" required></label><button class="button" name="action" value="credit">保存归期</button></form></details></div></section>{% endif %}

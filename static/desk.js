@@ -1,5 +1,4 @@
-const claimForm = document.querySelector("[data-claim-form]");
-if (claimForm) {
+for (const claimForm of document.querySelectorAll("[data-claim-form]")) {
   const button = claimForm.querySelector("button");
   const status = claimForm.querySelector("[data-claim-status]");
   claimForm.addEventListener("submit", async event => {

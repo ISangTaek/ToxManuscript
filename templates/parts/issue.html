@@ -1,13 +1,14 @@
-{% if issue_works %}
-<footer class="issue-footer">
-<details><summary class="button publish">确认已发表</summary>
-{% for work in issue_works %}
+{% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' %}
+<div class="issue-block">
+{% if slot and slot.day <= today %}
+<details><summary class="button publish" aria-describedby="issue-help-{{ work.pk }}">确认已发表</summary>
 <form class="fields section-gap" method="post" action="{% url 'manuscript' work.pk %}">{% csrf_token %}
-<input type="hidden" name="slot_id" value="{{ work.slot.pk }}">
-<p>{% if work.slot.day < today %}<strong class="accent">往期补确认 · </strong>{% endif %}{{ work.channel.name }} · 确认《{{ work.title }}》已于 {{ work.slot.day|date:"Y-m-d" }} 发表？该发布位将保留，后稿不提前。</p>
+<input type="hidden" name="slot_id" value="{{ slot.pk }}">
+<p>{% if slot.day < today %}<strong class="accent">往期补确认 · </strong>{% endif %}{{ work.channel.name }} · 确认《{{ work.title }}》已于 {{ slot.day|date:"Y-m-d" }} 发表？该发布位将保留，后稿不提前。</p>
 <label>文章链接（可选）<input name="article_url" type="url" maxlength="200"></label>
-<button class="button publish" name="action" value="issue">确认并保留发布位</button></form>
-{% endfor %}
-</details>
-</footer>
+<button class="button publish" name="action" value="issue">确认并保留发布位</button></form></details>
+<small class="muted" id="issue-help-{{ work.pk }}">公众号推送后再确认。稿件将收入已发表，保留原发布位。</small>
+{% else %}
+<button class="button" disabled>确认已发表</button><small class="muted">{% if slot %}发布日 {{ slot.day|date:"Y-m-d" }} 起可确认。{% else %}请先安排发布日期。{% endif %}</small>
 {% endif %}
+</div>{% endif %}

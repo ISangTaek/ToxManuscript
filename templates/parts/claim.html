@@ -1,0 +1,11 @@
+{% if can_download %}
+<form method="post" action="{% url 'manuscript' work.pk %}" class="claim-block" data-claim-form>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="claim">
+  <div><button class="button primary" type="submit" aria-describedby="claim-help-{{ work.pk }}">{% if work.state == "ready" %}认领排版 · 重新下载{% else %}认领排版{% endif %}</button></div>
+  <small id="claim-help-{{ work.pk }}" class="muted">{% if work.state == 'ready' %}重新下载 Word，保留原排版记录。{% else %}下载 Word 并自动标记已排版。请在公众号后台保存正文。{% endif %}</small>
+  <p class="muted" role="status" data-claim-status hidden></p>
+</form>
+{% elif work.state == "working" or work.state == "ready" %}
+<div class="claim-block"><button class="button" disabled>认领排版</button><small class="muted">已由{{ work.editor.label|default:"其他编辑" }}认领，请联系主编交接。</small></div>
+{% endif %}
