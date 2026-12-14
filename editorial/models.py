@@ -211,6 +211,7 @@ class Manuscript(models.Model):
     channel = models.ForeignKey(Channel, on_delete=models.PROTECT)
     state = models.CharField(max_length=12, choices=State.choices, default=State.PENDING)
     editor = models.ForeignKey(Account, null=True, blank=True, on_delete=models.PROTECT)
+    credit_locked = models.BooleanField(default=False)
     assignment = models.ForeignKey(Assignment, related_name="manuscripts", null=True, blank=True, on_delete=models.PROTECT)
     first_received = models.DateTimeField()
     queue_time = models.DateTimeField()
@@ -289,7 +290,21 @@ class AnnouncementDelivery(models.Model):
         ]
 
 
+class MailIssue(models.Model):
+    mailbox = models.CharField(max_length=320)
+    validity = models.CharField(max_length=60)
+    uid = models.PositiveBigIntegerField()
+    subject = models.CharField(max_length=350)
+    reason = models.CharField(max_length=300)
+    received = models.DateTimeField()
+    state = models.CharField(max_length=16, default="open")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["mailbox","validity","uid"], name="one_mail_issue")]
+
+
 class Reminder(models.Model):
+    task_ids = models.JSONField(default=list)
     batch = models.UUIDField(default=uuid4, db_index=True)
     actor = models.ForeignKey(Account, on_delete=models.PROTECT)
     author = models.ForeignKey(Author, on_delete=models.PROTECT)

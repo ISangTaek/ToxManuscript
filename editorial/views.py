@@ -29,7 +29,7 @@ from .cloud_attachments import provider_links, store_word, WORD_LIMIT
 from .mailbox import encrypt_token, environment_token, mail_token, mailbox_configured, sample_mail, test_imap
 from .models import (
     Account, Announcement, AnnouncementDelivery, Assignment, Attachment, Audit, Author, AuthorEmail, AuthorGroup,
-    Campaign, Channel, DAY_NAMES, Incoming, Manuscript, Reminder, Slot, System, Version,
+    Campaign, Channel, DAY_NAMES, Incoming, MailIssue, Manuscript, Reminder, Slot, System, Version,
 )
 from .workflow import (
     AVAILABLE, advance_campaign, apply_slots, assignments, audit, describe_plan, desk_lock,
@@ -190,7 +190,7 @@ def announcement_withdraw(request, pk):
 def supply_dashboard(request):
     today = timezone.localdate()
     rows = stock_rows(today)
-    tasks = list(assignments().filter(round__start__lte=today, round__end__gte=today))
+    tasks = list(assignments().filter(round__campaign__active=True, round__start__lte=today, round__end__gte=today))
     for row in rows:
         selected = [task for task in tasks if task.round.campaign.channel_id == row["channel"].pk]
         row["people"] = len({task.author_id for task in selected})
@@ -216,8 +216,37 @@ def editor_dashboard(request):
 def inbox(request):
     state = request.GET.get("state", Incoming.State.PENDING)
     return screen(request, "inbox.html", "收件与分拣", "inbox",
+                  issues=MailIssue.objects.filter(state__in=["open", "retry"]).order_by("-pk"),
+                  cloud_errors=Incoming.objects.exclude(cloud_error="").exclude(state="ignored"),
                   mail=Incoming.objects.filter(state=state)[:200], state=state, states=Incoming.State.choices,
                   config=System.current())
+
+
+@access("admin")
+@require_POST
+def mail_issue(request):
+    with transaction.atomic():
+        config = desk_lock()
+        retry = request.POST.get("action") == "retry"
+        if request.POST.get("cloud"):
+            item = get_object_or_404(Incoming, pk=request.POST["cloud"])
+            item.cloud_error = ""
+            if retry:
+                item.cloud_checked_at = None
+            item.save(update_fields=["cloud_error","cloud_checked_at"])
+        else:
+            item = get_object_or_404(MailIssue, pk=request.POST.get("issue"))
+            if retry and (item.validity != config.uid_validity or
+                          item.mailbox != f"{config.email}@{config.imap_host}:{config.imap_port}"):
+                messages.error(request, "收件箱标识已变化，请核对原邮件。")
+                return redirect("inbox")
+            item.state = "retry" if retry else "resolved"
+            item.save(update_fields=["state"])
+        if retry:
+            config.mail_requested_at = timezone.now()
+            config.save(update_fields=["mail_requested_at"])
+        audit(request.user, "重试异常邮件" if retry else "人工确认邮件已处理", item.subject)
+    return redirect("inbox")
 
 
 @access()
@@ -543,13 +572,15 @@ def transition(request, work, action):
         if work.state == state.REVIEW:
             raise ValidationError("请先完成历史稿盘点。")
         pk = request.POST.get("assignment")
+        previous = work.assignment_id
         work.assignment = get_object_or_404(Assignment, pk=pk, author=work.author,
             round__campaign__channel=work.channel) if pk else None
         reason = request.POST.get("credit_reason", "").strip()
         if not reason:
             raise ValidationError("请填写改记原因。")
-        work.save(update_fields=["assignment"])
-        audit(request.user, "调整交稿归期", reason, work)
+        work.credit_locked = True
+        work.save(update_fields=["assignment", "credit_locked"])
+        audit(request.user, "调整交稿归期", f"{previous} → {work.assignment_id} · {reason}", work)
         return
 
     permitted = {
@@ -745,7 +776,7 @@ def task_filter(request):
         rows = rows.filter(round__campaign__channel_id=int(channel))
     scope = data.get("scope", "current")
     if scope == "current":
-        rows = rows.filter(round__start__lte=today, round__end__gte=today)
+        rows = rows.filter(round__campaign__active=True, round__start__lte=today, round__end__gte=today)
     if scope == "overdue":
         rows = rows.filter(due__lt=today)
     return rows, scope, channel
@@ -758,7 +789,7 @@ def progress(request):
     if request.GET.get("missing") == "1":
         tasks = [task for task in tasks if task.submitted < task.quota]
     return screen(request, "progress.html", "交稿与催稿", "progress", tasks=tasks[:400],
-                  scope=scope, channel=channel, channels=Channel.objects.all(),
+                  online=assignments().filter(round__campaign__active=True, round__start__lte=timezone.localdate(), round__end__gte=timezone.localdate()).exists(), scope=scope, channel=channel, channels=Channel.objects.all(),
                   missing=sum(task.submitted < task.quota for task in tasks),
                   complete=sum(task.submitted >= task.quota for task in tasks),
                   total=len(tasks), missing_only=request.GET.get("missing") == "1",
@@ -767,28 +798,33 @@ def progress(request):
                   config=System.current())
 
 
+def reminder_content(task_ids):
+    rows = assignments().filter(pk__in=task_ids, round__start__lte=timezone.localdate(),
+                                author__active=True, round__campaign__active=True)
+    entries = {}
+    for task in rows:
+        left = task.quota - task.submitted
+        if left > 0 and task.author.email:
+            keys, lines = entries.setdefault(task.author, ([], []))
+            keys.append(task.pk)
+            lines.append(f"{task.round.campaign.channel.name}：还需 {left} 篇，截止 {task.due:%Y-%m-%d} 23:59")
+    for author, (keys, lines) in entries.items():
+        body = f"{author.name}，你好！\n\n" + "\n".join(lines) + "\n\n请将 Word 主稿发至投稿邮箱。\n\n未毒先知编辑部"
+        yield author, keys, body
+
+
 @access()
 @require_POST
 def reminders(request):
     ids = [int(pk) for pk in request.POST.getlist("tasks") if pk.isdigit()][:400]
-    rows = assignments().filter(pk__in=ids, round__start__lte=timezone.localdate(), author__active=True)
-    entries = {}
-    for task in rows:
-        left = task.quota - task.submitted
-        if left > 0:
-            entries.setdefault(task.author, []).append(
-                f"{task.round.campaign.channel.name}：还需 {left} 篇，截止 {task.due:%Y-%m-%d} 23:59"
-            )
-    if not entries:
-        messages.error(request, "请选择仍有未交稿件的作者。")
-        return redirect("progress")
     batch = uuid4()
-    Reminder.objects.bulk_create([
-        Reminder(batch=batch, actor=request.user, author=author, recipient=author.email,
-                 subject="未毒先知｜交稿提醒", body=f"{author.name}，你好！\n\n" + "\n".join(lines)
-                 + "\n\n请将 Word 主稿发至投稿邮箱。\n\n未毒先知编辑部")
-        for author, lines in entries.items()
-    ])
+    entries = [Reminder(batch=batch, actor=request.user, author=author, recipient=author.email,
+                        subject="未毒先知｜交稿提醒", body=body, task_ids=keys)
+               for author, keys, body in reminder_content(ids)]
+    if not entries:
+        messages.error(request, "请选择仍有未交稿件和有效邮箱的作者。")
+        return redirect("progress")
+    Reminder.objects.bulk_create(entries)
     return redirect("reminder_batch", batch=batch)
 
 
@@ -806,8 +842,23 @@ def reminder_batch(request, batch):
             return redirect("reminder_batch", batch=batch)
         ids = [int(pk) for pk in request.POST.getlist("reminders") if pk.isdigit()]
         for entry in entries.filter(pk__in=ids, state__in=("draft", "failed")):
-            if not Reminder.objects.filter(pk=entry.pk, state__in=("draft", "failed")).update(state="sending"):
-                continue
+            with transaction.atomic():
+                config = desk_lock()
+                if config.last_error or config.mail_busy:
+                    messages.error(request, "请在收件成功后重新核对名单。")
+                    break
+                fresh = next(reminder_content(entry.task_ids), None)
+                recent = Reminder.objects.filter(author=entry.author, state="sending").exists()
+                duplicate = any(set(ids) & set(entry.task_ids) for ids in Reminder.objects.filter(
+                    author=entry.author, state="sent", sent_at__gte=timezone.now()-timedelta(hours=1)
+                ).values_list("task_ids", flat=True))
+                if (not fresh or fresh[0].email != entry.recipient or fresh[2] != entry.body
+                        or fresh[1] != entry.task_ids or recent or duplicate):
+                    Reminder.objects.filter(pk=entry.pk, state__in=("draft", "failed")).update(
+                        state="skipped", error="任务或邮箱变化、已交齐，或近期已催稿。请重新核对。")
+                    continue
+                if not Reminder.objects.filter(pk=entry.pk, state__in=("draft", "failed")).update(state="sending"):
+                    continue
             try:
                 if settings.DEMO:
                     email = EmailMessage(entry.subject, entry.body, "preview@example.test", [entry.recipient])
@@ -844,13 +895,16 @@ def campaigns(request):
 def campaign_form(request, pk=None):
     campaign = get_object_or_404(Campaign, pk=pk) if pk else None
     form = forms.CampaignForm(request.POST or None, instance=campaign,
-                              initial={"start": timezone.localdate(), "cadence": "fortnight"})
+                              initial={} if campaign else {"start": timezone.localdate(), "cadence": "fortnight"})
     if campaign:
         form.fields["start"].disabled = True
         form.fields["channel"].disabled = True
     summary = None
     if request.method == "POST" and form.is_valid():
         summary = form.summary()
+        if not campaign and form.cleaned_data["active"] and not request.POST.get("confirmed"):
+            return screen(request, "form.html", "开启征稿", "campaigns", form=form,
+                          cancel=reverse("campaigns"), preview=True, summary=summary)
         if request.POST.get("action") == "save":
             try:
                 with transaction.atomic():
@@ -1089,4 +1143,3 @@ def audit_list(request):
         sessions[-1].append(entry)
         group["count"] += 1
     return screen(request, "audit.html", "操作记录", "audit", groups=groups.values(), page=page)
-

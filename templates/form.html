@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block content %}
 <div class="intro"><a class="back" href="{{ cancel }}">← 返回</a><h1>{{ heading }}</h1>{% if description %}<p>{{ description }}</p>{% endif %}</div>
 <form method="post" class="panel settings-edit"><div class="card-body fields">{% csrf_token %}{{ form }}
-{% if summary %}<div class="notice"><strong>征稿预览</strong><p>{{ summary.start|date:"Y-m-d" }} 至 {{ summary.end|date:"Y-m-d" }} 23:59 · {{ summary.members }} 人 · 应交 {{ summary.total }} 篇</p>{% if summary.next %}<p>下一轮开始于 {{ summary.next|date:"Y-m-d" }}</p>{% endif %}</div>{% endif %}
-<div class="toolbar">{% if preview %}<button class="button {% if not summary %}primary{% endif %}" name="action" value="preview">预览征稿</button>{% endif %}<button class="button {% if not preview or summary %}primary{% endif %}" name="action" value="save">保存设置</button><a class="button" href="{{ cancel }}">取消</a></div>
+{% if summary %}<div class="notice"><strong>征稿预览</strong>{% if summary.latest %}<p>已生成的任务保留。下次生成时采用新规则。</p>{% endif %}<p>{{ summary.start|date:"Y-m-d" }} 至 {{ summary.end|date:"Y-m-d" }} 23:59 · {{ summary.members }} 人 · 应交 {{ summary.total }} 篇</p>{% if summary.next %}<p>下一轮开始于 {{ summary.next|date:"Y-m-d" }}</p>{% endif %}<p>本轮可匹配已有稿件 {{ summary.matched|length }} 篇。历史邮件和手动改记稿不自动归期。</p>{% for work in summary.matched %}<small class="block">{{ work.author.name }} · {{ work.title }}</small>{% endfor %}<input type="hidden" name="confirmed" value="1"></div>{% endif %}
+<div class="toolbar">{% if preview %}<button class="button {% if not summary %}primary{% endif %}" name="action" value="preview">预览征稿</button>{% endif %}<button class="button {% if not preview or summary %}primary{% endif %}" name="action" value="save">{% if preview and summary %}确认保存{% elif preview and not form.instance.pk %}预览后保存{% else %}保存设置{% endif %}</button><a class="button" href="{{ cancel }}">取消</a></div>
 </div></form>
 {% endblock %}

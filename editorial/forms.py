@@ -133,10 +133,15 @@ class CampaignForm(forms.ModelForm):
         from datetime import timedelta
 
         data = self.cleaned_data
-        end = round_end(data["start"], data["cadence"], data["monthly_day"])
+        from .workflow import candidates
+        latest = self.instance.rounds.first() if self.instance.pk else None
+        start = latest.end + timedelta(days=1) if latest else data["start"]
+        end = round_end(start, data["cadence"], data["monthly_day"])
         group = data["group"]
         members = (group.authors.all() if group else data["authors"]).filter(active=True).count()
-        return {"start": data["start"], "end": end, "members": members,
+        matched = candidates(data["channel"], (group.authors.all() if group else data["authors"]).filter(active=True),
+                             start, end).select_related("author")
+        return {"start": start, "end": end, "members": members, "matched": matched, "latest": latest,
                 "total": members * data["quota"],
                 "next": end + timedelta(days=1) if data["continuous"] else None}
 
@@ -220,4 +225,3 @@ class MailForm(forms.ModelForm):
 
     def clean_imap_host(self):
         return self.cleaned_data["imap_host"].lower().rstrip(".")
-

@@ -322,6 +322,46 @@ class WorkflowTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.author.email])
 
+    def test_backfill_and_skip_stale_reminder(self):
+        person = Author.objects.create(name="新作者", pen="新笔名")
+        person.emails.create(address="qa@example.test", primary=True)
+        item, _ = sample_mail(person.email, "【论文解析】早到稿", "early", timezone.now())
+        c = Campaign.objects.create(channel=self.channel, name="月度", start=timezone.localdate()-timedelta(days=1),
+                                    cadence="month", monthly_day=timezone.localdate().day, quota=2)
+        c.authors.add(person)
+        advance_campaign(c)
+        task = Assignment.objects.get(author=person)
+        self.assertEqual(task.manuscripts.get().current.attachment.incoming, item)
+        draft = self.client.post("/reminders/", {"tasks":[task.pk]})
+        sample_mail(person.email, "【论文解析】另一稿", "later", timezone.now())
+        self.client.post(draft.url, {"reminders":[Reminder.objects.get().pk]})
+        self.assertEqual(Reminder.objects.get().state, "skipped")
+        self.assertFalse(mail.outbox)
+        self.client.force_login(self.chief)
+        response = self.client.get(f"/campaigns/{c.pk}/edit/")
+        self.assertEqual(response.context["form"]["cadence"].value(), "month")
+        self.assertEqual(response.context["form"]["start"].value(), c.start)
+
+    @override_settings(DEMO=False)
+    @patch("editorial.mailbox.imap_inbox")
+    def test_skip_large_imap_message(self, box):
+        from .mailbox import poll_imap
+        from .models import MailIssue
+        cfg = System.current()
+        cfg.history_start = cfg.live_start = timezone.localdate()
+        cfg.save()
+        server = box.return_value.__enter__.return_value
+        server.response.return_value = ("UIDVALIDITY", [b"1"])
+        server.uid.side_effect = [
+            ("OK",[b"41 42"]),
+            ("OK",[b'41 (RFC822.SIZE 42991616 INTERNALDATE "08-Dec-2026 10:00:00 +0800")']),
+            ("OK",[b'42 (RFC822.SIZE 80 INTERNALDATE "08-Dec-2026 10:00:00 +0800")']),
+            ("OK",[(b"42 BODY[]",b"From: qa@example.test\r\nSubject: test\r\n\r\nBody")]),
+        ]
+        self.assertEqual(poll_imap(cfg,manual=True),1)
+        self.assertEqual(System.current().last_uid,42)
+        self.assertEqual(MailIssue.objects.get().uid,41)
+
     def test_identical_mail_does_not_duplicate_and_same_word_needs_triage(self):
         message = EmailMessage()
         message["From"] = self.author.email
@@ -629,4 +669,3 @@ class AdministrationTests(TestCase):
         self.assertFalse(poll.call_args.kwargs["manual"])
         collect_mail_if_due()
         poll.assert_called_once()
-

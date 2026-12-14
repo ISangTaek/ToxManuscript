@@ -24,7 +24,7 @@ from django.utils.crypto import salted_hmac
 
 from .classification import SubmissionMatcher, inventory_pending, register_pending, register_submission
 from .cloud_attachments import download_pending_cloud, preserve_cloud_links
-from .models import Attachment, Incoming, System
+from .models import Attachment, Incoming, MailIssue, System
 from .workflow import desk_lock
 
 MAIL_LIMIT = 40 * 1024 * 1024
@@ -198,11 +198,31 @@ def poll_imap(config, *, manual=False):
         if status != "OK":
             raise ValueError("163 邮件检索失败。")
         matches = data[0].split() if data and data[0] else []
-        for uid in sorted(int(value) for value in matches if int(value) > cursor):
+        mailbox = f"{config.email}@{config.imap_host}:{config.imap_port}"
+        issues = MailIssue.objects.filter(mailbox=mailbox, validity=validity)
+        retries = set(issues.filter(state="retry").values_list("uid", flat=True))
+        fresh = {int(value) for value in matches if int(value) > cursor}
+        for uid in sorted(fresh | retries):
+            subject = f"邮件 {uid}"
+            def advance():
+                if uid in fresh:
+                    current_settings.update(uid_validity=validity, last_uid=uid)
+
+            @transaction.atomic
+            def quarantine(reason):
+                desk_lock()
+                if current_settings.exists():
+                    issues.update_or_create(mailbox=mailbox, validity=validity, uid=uid,
+                        defaults=dict(reason=reason, subject=subject[:350], received=timezone.now(), state="open"))
+                    advance()
+
             status, parts = imap.uid(
                 "FETCH", str(uid), "(RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS (SUBJECT)])"
             )
             if status != "OK" or not parts or not parts[0]:
+                if uid in retries and uid not in fresh:
+                    quarantine("未能重新取得邮件，请检查原邮件是否仍在收件箱。")
+                    continue
                 raise ValueError(f"无法读取邮件 {uid} 的大小及收件时间。")
             meta = b" ".join(part[0] if isinstance(part, tuple) else part for part in parts if part)
             headers = next((part[1] for part in parts if isinstance(part, tuple)), b"")
@@ -210,19 +230,27 @@ def poll_imap(config, *, manual=False):
             if ignored_subject(subject):
                 with transaction.atomic():
                     desk_lock()
-                    if not current_settings.update(uid_validity=validity, last_uid=uid):
+                    if not current_settings.exists():
                         return imported
+                    advance()
+                    issues.filter(uid=uid).update(state="resolved")
                 continue
             size = re.search(rb"RFC822.SIZE (\d+)", meta)
             when = re.search(rb'INTERNALDATE "([^"]+)"', meta)
             if not size or not when:
-                raise ValueError(f"邮件 {uid} 的收件信息不完整。")
+                quarantine("收件信息不完整")
+                continue
             if int(size[1]) > MAIL_LIMIT:
-                raise ValueError(f"邮件 {uid} 超过 40 MB，请联系管理员处理。")
-            date_parts = when[1].decode("ascii").strip()
-            month = date_parts.split("-")[1]
-            date_parts = date_parts.replace(f"-{month}-", f"-{IMAP_MONTHS.index(month) + 1:02d}-")
-            received = datetime.strptime(date_parts, "%d-%m-%Y %H:%M:%S %z")
+                quarantine("整封邮件超过 40 MB，请通知作者拆分后重发。")
+                continue
+            try:
+                date_parts = when[1].decode("ascii").strip()
+                month = date_parts.split("-")[1]
+                date_parts = date_parts.replace(f"-{month}-", f"-{IMAP_MONTHS.index(month) + 1:02d}-")
+                received = datetime.strptime(date_parts, "%d-%m-%Y %H:%M:%S %z")
+            except (IndexError, ValueError):
+                quarantine("无法解析收件时间")
+                continue
             status, parts = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
             raw = next((value[1] for value in parts if isinstance(value, tuple)), None)
             if status != "OK" or raw is None:
@@ -231,10 +259,15 @@ def poll_imap(config, *, manual=False):
                 desk_lock()
                 if not current_settings.exists():
                     return imported
-                _, created = ingest(raw, received, timezone.localtime(received).date() < config.live_start,
-                                    review=True)
+                try:
+                    _, created = ingest(raw, received, timezone.localtime(received).date() < config.live_start,
+                                        review=True)
+                except (ValueError, LookupError, TypeError, RecursionError):
+                    quarantine("邮件内容解析异常，请核对原件。")
+                    continue
                 imported += created
-                current_settings.update(uid_validity=validity, last_uid=uid)
+                issues.filter(uid=uid).update(state="resolved")
+                advance()
     download_pending_cloud()
     register_pending(review=True)
     auto_inventory = config.mail_auto_inventory if manual else True
@@ -307,4 +340,3 @@ def collect_mail_if_due(*, force_due=False):
                 if current.mail_requested_at and current.mail_requested_at <= now:
                     current.mail_requested_at = None
                 current.save(update_fields=["mail_started_at", "mail_inventory_running", "mail_requested_at"])
-

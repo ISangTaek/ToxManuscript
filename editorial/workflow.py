@@ -56,21 +56,33 @@ def advance_campaign(campaign, today=None):
         Assignment.objects.bulk_create([
             Assignment(round=latest, author=person, due=end, quota=campaign.quota) for person in people
         ])
+        for work in candidates(campaign.channel, people, start, end):
+            work.assignment = latest.assignments.get(author_id=work.author_id)
+            work.save(update_fields=["assignment"])
+            audit(None, "匹配征稿轮次", f"{start} 至 {end}", work)
         if not campaign.continuous:
             break
         start = end + timedelta(days=1)
 
 
+def candidates(channel, people, start, end):
+    return Manuscript.objects.filter(
+        assignment__isnull=True, credit_locked=False, author__in=people, channel=channel,
+        first_received__date__range=(start,end), versions__number=1,
+        versions__attachment__incoming__historical=False,
+    ).exclude(state=Manuscript.State.PUBLISHED).exclude(audit__action="调整交稿归期")
+
+
 def match_assignment(author, channel, received):
     day = timezone.localtime(received).date()
-    return Assignment.objects.filter(author=author, round__campaign__channel=channel,
+    return Assignment.objects.filter(author=author, round__campaign__channel=channel, round__campaign__active=True,
                                      round__start__lte=day, round__end__gte=day).first()
 
 
 def assignments():
     return Assignment.objects.select_related("round__campaign__channel", "author").annotate(
-        submitted=Count("manuscripts"),
-        on_time=Count("manuscripts", filter=Q(manuscripts__first_received__date__lte=F("due"))),
+        submitted=Count("manuscripts", filter=~Q(manuscripts__state="review")),
+        on_time=Count("manuscripts", filter=~Q(manuscripts__state="review") & Q(manuscripts__first_received__date__lte=F("due"))),
     ).order_by("due", "round__campaign__channel__order", "author__name")
 
 
@@ -180,6 +192,8 @@ def describe_plan(slots, plan):
 def file_manuscript(incoming, attachment, author, channel, title, actor, system, revision=None, *, review=False):
     if not attachment.is_word or attachment.incoming_id != incoming.pk:
         raise ValidationError("请选择此邮件内的 Word 附件。")
+    from .cloud_attachments import validate_attachment
+    validate_attachment(attachment)
     if Version.objects.filter(attachment=attachment).exists():
         raise ValidationError("该附件已经登记。")
     if revision:
@@ -218,4 +232,3 @@ def stock_rows(today):
                        "opening": opening, "unready": unready,
                        "warning": opening is not None and (opening.day - today).days < channel.alert_days})
     return result
-

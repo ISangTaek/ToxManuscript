@@ -5,9 +5,11 @@ from pathlib import PurePath
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
+from .cloud_attachments import validate_attachment
 from .models import Author, Channel, Incoming, Manuscript, Slot, Version
 from .workflow import audit, desk_lock, file_manuscript, match_assignment, refresh_channel
 
@@ -152,6 +154,11 @@ class SubmissionMatcher:
             if attachment.pk in filed_ids:
                 continue
             stem = PurePath(attachment.name).stem
+            try:
+                validate_attachment(attachment)
+            except ValidationError as exc:
+                decisions.append((attachment, None, None, stem, exc.messages))
+                continue
             headings, bylines = word_labels(attachment)
             author, author_error = self.resolve_author(incoming, stem, bylines)
             channel, title, channel_error = self.resolve_channel(incoming, stem, headings, len(words))
@@ -224,11 +231,8 @@ def inventory_pending(*, actor=None):
             continue
         attachment = current.attachment
         try:
-            with attachment.file.open("rb") as file:
-                available = bool(file.read(1))
-        except OSError:
-            available = False
-        if not available:
+            validate_attachment(attachment)
+        except ValidationError:
             continue
         headings, _ = word_labels(attachment)
         channel, _, error = matcher.attachment_channel(PurePath(attachment.name).stem, headings)
@@ -248,7 +252,7 @@ def inventory_pending(*, actor=None):
             Slot.objects.filter(manuscript=work).update(manuscript=None, manual=False)
             original = work.versions.all().last()
             work.channel = channel
-            work.assignment = (None if original.attachment.incoming.historical
+            work.assignment = (None if work.credit_locked or original.attachment.incoming.historical
                                else match_assignment(work.author, channel, work.first_received))
             fields.extend(["channel", "assignment"])
             detail += f"，栏目由「{previous.name}」调整为「{channel.name}」"

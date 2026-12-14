@@ -64,6 +64,19 @@ def preserve_cloud_links(message, plain):
     return plain
 
 
+from xml.etree import ElementTree
+
+
+def validate_attachment(attachment):
+    try:
+        with attachment.file.open("rb") as handle:
+            suffix = verify_word(handle.read(WORD_LIMIT + 1))
+        if not attachment.name.lower().endswith(suffix):
+            raise ValidationError("文件格式与扩展名不符，请重新上传。")
+    except (OSError, ValueError) as exc:
+        raise ValidationError("Word 文件缺失或无法读取。") from exc
+
+
 def verify_word(data):
     if not data or len(data) > WORD_LIMIT:
         raise ValidationError("Word 文件为空或超过 40 MB。")
@@ -74,9 +87,13 @@ def verify_word(data):
     else:
         try:
             with ZipFile(BytesIO(data)) as archive:
-                if "word/document.xml" in archive.namelist():
+                info = archive.getinfo("word/document.xml")
+                if info.file_size > WORD_LIMIT:
+                    raise ValidationError("Word 正文过大，请人工核对。")
+                root = ElementTree.fromstring(archive.read(info))
+                if root.tag.endswith("}document") and root.find("{*}body") is not None:
                     return ".docx"
-        except (ValueError, BadZipFile):
+        except (KeyError, OSError, RuntimeError, ValueError, BadZipFile, ElementTree.ParseError):
             pass
     raise ValidationError("下载内容不是可用的 Word 文档。")
 
@@ -209,7 +226,7 @@ def download_pending_cloud():
             continue
         errors = []
         downloads = []
-        for link in links[:3]:
+        for link in links:
             try:
                 downloads.append(fetch_word(link))
             except ValidationError as exc:

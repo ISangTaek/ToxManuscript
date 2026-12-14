@@ -3,6 +3,7 @@ from django.urls import path
 from editorial import views
 
 urlpatterns = [
+    path("inbox/issues/", views.mail_issue, name="mail_issue"),
     path("login/", views.DeskLoginView.as_view(), name="login"),
     path("logout/", views.DeskLogoutView.as_view(), name="logout"),
     path("account/", views.my_account, name="my_account"),
