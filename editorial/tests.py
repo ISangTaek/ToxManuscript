@@ -244,6 +244,17 @@ class WorkflowTests(TestCase):
         self.assertEqual(Slot.objects.get(manuscript=second).day, original_day)
         self.assertEqual(self.client.post("/calendar/move/", {**plan, "commit": "1"}).status_code, 409)
 
+    def test_detail_groups_claim_and_issue_and_keeps_manual_confirmation_on_detail(self):
+        work, _ = self.sample("详情页补录")
+        path = reverse("manuscript", args=[work.pk])
+        page = self.client.get(path).content.decode().split("编务操作")[1]
+        self.assertLess(page.index("认领排版"), page.index("确认已发表"))
+        self.assertLess(page.index("确认已发表"), page.index("退回大修"))
+        response = self.client.post(path, dict(action="issue", slot_id=work.slot.pk, origin=path))
+        self.assertRedirects(response, path)
+        self.assertContains(self.client.get(path), "撤回已发表")
+        self.assertNotContains(self.client.get(path), "data-claim-form")
+
     def test_first_verified_download_wins_and_withdraw_keeps_slot(self):
         work, _ = self.sample("并行认领")
         slot_id = work.slot.pk

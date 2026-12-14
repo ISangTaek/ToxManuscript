@@ -1,5 +1,5 @@
-{% if work %}
+{% if work.state == 'pending' or work.state == 'working' or work.state == 'published' and work.claim_key %}
 <div class="daily-actions">
-{% include "parts/claim.html" with can_download=slot.allow_claim %}
+{% include "parts/claim.html" %}
 {% include "parts/issue.html" %}
 </div>{% endif %}

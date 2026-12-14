@@ -11,11 +11,12 @@
 <section class="panel"><div class="panel-head"><h2>编务操作</h2></div><div class="card-body stack">
 <dl class="metadata"><dt>作者</dt><dd>{{ work.author.name }}</dd><dt>笔名</dt><dd>{{ work.author.pen }}</dd><dt>主邮箱</dt><dd>{{ work.author.email }}</dd><dt>负责编辑</dt><dd>{{ work.editor.label|default:"未认领" }}</dd>
 {% if work.state == 'published' %}
-<dt>实际发表</dt><dd>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}{% if work.article_url %} · <a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% endif %}</dd>
+<dt>发表日期</dt><dd>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}{% if work.article_url %} · <a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% endif %}</dd>
 {% else %}
 <dt>推荐日期</dt><dd>{% if work.slot %}<a href="{% url 'calendar' %}?date={{ work.slot.day|date:'Y-m-d' }}">{{ work.slot.day|date:"Y-m-d" }}</a>{% else %}未排期{% endif %}</dd>
 {% endif %}
 </dl>
+{% include "parts/daily_actions.html" with slot=work.slot %}
 
 {% if work.state == "published" and user.can_manage %}
 <details><summary>补录发表信息</summary><form class="fields section-gap" method="post">{% csrf_token %}
@@ -35,7 +36,6 @@
 {% if user.can_manage and work.state == 'working' %}
 <details><summary>交接排版</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>接手编辑<select name="editor" required>{% for account in editors %}{% if account.pk != work.editor_id %}<option value="{{ account.pk }}">{{ account.label }}</option>{% endif %}{% endfor %}</select></label><button name="action" value="handover" class="button">确认交接</button></form></details>
 {% endif %}
-{% include "parts/claim.html" %}
 {% if work.state == 'working' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
 {% if work.state == 'pending' or work.state == 'working' or work.state == 'review' %}
 <details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
@@ -51,7 +51,6 @@
   </div></details>
 </form>
 {% endif %}
-{% include "parts/issue.html" with slot=work.slot %}
 </div></section>
 {% if work.state != 'review' %}<section class="panel"><div class="panel-head"><h2>交稿归期</h2></div><div class="card-body"><p>{% if work.assignment %}{{ work.assignment.round.start|date:"m-d" }} 至 {{ work.assignment.round.end|date:"m-d" }}{% else %}未计入征稿轮次{% endif %}</p>
 <details><summary>调整归期</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>归入轮次<select name="assignment"><option value="">不计入指标</option>{% for task in credit %}<option value="{{ task.pk }}" {% if task.pk == work.assignment_id %}selected{% endif %}>{{ task.round.start|date:"Y-m-d" }} 至 {{ task.round.end|date:"m-d" }}</option>{% endfor %}</select></label><label>改记原因<input name="credit_reason" required></label><button class="button" name="action" value="credit">保存归期</button></form></details></div></section>{% endif %}

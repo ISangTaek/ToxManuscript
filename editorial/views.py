@@ -715,6 +715,9 @@ def manuscript(request, pk):
         else:
             if action in ("withdraw", "issue") and request.POST.get("origin") in ("/", "/today/"):
                 return redirect(request.POST["origin"])
+            if action == "issue" and request.POST.get("origin") == request.path:
+                messages.success(request, "已补录发表信息。")
+                return redirect("manuscript", pk=pk)
             if action in ("publish", "issue"):
                 messages.success(request, "稿件已移入「已发表」。")
                 return redirect("published_manuscripts")
