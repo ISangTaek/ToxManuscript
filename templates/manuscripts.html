@@ -12,13 +12,17 @@
   </div>
   <div class="toolbar">
     <a class="button" href="{% url 'history_review' %}">历史存稿盘点 →</a>
+    <form method="post" action="{% url 'manuscript_inventory' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">
+      {% csrf_token %}
+      <button class="button" type="submit">自动盘点</button>
+    </form>
     {% if demo %}
       <a class="button primary" href="{% url 'inbox' %}">样例收件</a>
     {% else %}
       <form class="toolbar" method="post" action="{% url 'manuscript_collect' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">
         {% csrf_token %}
         <input type="hidden" name="inventory_choice" value="1">
-        <label class="check"><input type="checkbox" name="auto_inventory" value="1" checked> 自动盘点</label>
+        <label class="check"><input type="checkbox" name="auto_inventory" value="1" checked> 收件时自动盘点</label>
         <button class="button primary" type="submit" {% if config.mail_busy %}disabled{% endif %}>立即收件</button>
       </form>
     {% endif %}
@@ -38,9 +42,9 @@
 <label class="sr-only" for="date-filter">发布日</label><input id="date-filter" type="date" name="date" value="{{ selected_date }}">
 <button class="button primary">筛选</button><a class="button" href="{% url 'manuscripts' %}">清除</a></form>
 {% if state != 'unfiled' %}
-<section class="panel table-wrap"><div class="panel-head"><h2>已登记稿件</h2></div><table><thead><tr><th>稿件</th><th>作者 / 编辑</th><th>状态</th><th>发布日</th><th>主稿</th></tr></thead><tbody>
-{% for work in items %}<tr><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><small>{{ work.channel.name }} · 收于 {{ work.first_received|date:"m-d H:i" }}</small></td><td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td><td>{% include "parts/status.html" %}</td><td>{% if work.published_at %}{{ work.published_at|date:"m-d" }}{% elif work.slot %}{{ work.slot.day|date:"m-d" }}{% else %}—{% endif %}</td><td>{% include "parts/word.html" %}</td></tr>
-{% empty %}<tr><td class="empty" colspan="5">没有符合条件的稿件。</td></tr>{% endfor %}</tbody></table></section>
+<section class="panel table-wrap"><div class="panel-head"><h2>已登记稿件</h2></div><table><thead><tr><th>稿件</th><th>作者 / 编辑</th><th>状态</th><th>发布日</th></tr></thead><tbody>
+{% for work in items %}<tr><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><small>{{ work.channel.name }} · 收于 {{ work.first_received|date:"m-d H:i" }}</small></td><td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td><td>{% include "parts/status.html" %}</td><td>{% if work.published_at %}{{ work.published_at|date:"m-d" }}{% elif work.slot %}{{ work.slot.day|date:"m-d" }}{% else %}—{% endif %}</td></tr>
+{% empty %}<tr><td class="empty" colspan="4">没有符合条件的稿件。</td></tr>{% endfor %}</tbody></table></section>
 {% endif %}
 {% if drafts or cloud_pending or state == 'unfiled' %}
 <section class="panel table-wrap section-gap">
@@ -51,7 +55,7 @@
     {% for att in drafts %}
       <tr><td><strong>{{ att.name }}</strong><small>{{ att.incoming.subject }}</small></td>
         <td>{{ att.incoming.received|date:"m-d H:i" }}</td><td><span class="pill amber">待分拣</span></td>
-        <td><a class="button small" href="{% url 'download' att.pk %}">↓ Word</a></td>
+        <td>{{ att.size|filesizeformat }}</td>
         <td><a href="{% url 'triage' att.incoming_id %}?attachment={{ att.pk }}">分拣 →</a></td></tr>
     {% empty %}<tr><td colspan="5" class="empty">没有符合条件的待分拣 Word。</td></tr>{% endfor %}
     {% for item in cloud_pending %}

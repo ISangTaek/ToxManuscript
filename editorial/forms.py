@@ -1,18 +1,90 @@
 from django import forms
 from django.contrib.auth import password_validation
+from django.db import transaction
 
-from .models import Account, Author, AuthorGroup, Campaign, Channel, DAY_NAMES, System
+from .models import Account, Announcement, Author, AuthorEmail, AuthorGroup, Campaign, Channel, DAY_NAMES, System
 from .workflow import round_end
 
 
+class AnnouncementForm(forms.ModelForm):
+    class RecipientsField(forms.ModelMultipleChoiceField):
+        def label_from_instance(self, account):
+            name = f"{account.label}（{account.username}）" if account.label != account.username else account.username
+            return f"{name} · {account.get_role_display()}"
+
+    recipients = RecipientsField(
+        label="接收账户",
+        queryset=Account.objects.filter(is_active=True, deleted_at__isnull=True).order_by("first_name", "username"),
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    class Meta:
+        model = Announcement
+        fields = ("title", "body")
+        widgets = {"body": forms.Textarea(attrs={"rows": 5})}
+
+
 class AuthorForm(forms.ModelForm):
+    email = forms.EmailField(label="主邮箱", max_length=254, help_text="用于发送催稿提醒。")
+    additional_emails = forms.CharField(
+        label="其他投稿邮箱", required=False, widget=forms.Textarea(attrs={"rows": 3}),
+        help_text="每行填写一个邮箱。通过这些地址投稿也会识别为同一作者。",
+    )
+
     class Meta:
         model = Author
-        fields = ("name", "pen", "pen_aliases", "email", "active")
+        fields = ("name", "pen", "pen_aliases", "email", "additional_emails", "active")
         widgets = {"pen_aliases": forms.Textarea(attrs={"rows": 2})}
 
-    def clean_email(self):
-        return self.cleaned_data["email"].lower()
+    def __init__(self, *args, sender=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if sender is not None:
+            self.initial["email"] = sender
+            self.fields["email"].disabled = True
+            for field in ("pen_aliases", "additional_emails", "active"):
+                del self.fields[field]
+        elif self.instance.pk:
+            emails = list(self.instance.emails.all())
+            self.initial["email"] = next((entry.address for entry in emails if entry.primary), "")
+            self.initial["additional_emails"] = "\n".join(entry.address for entry in emails if not entry.primary)
+
+    def clean(self):
+        data = super().clean()
+        email = data.get("email", "").lower()
+        data["email"] = email
+        lines = data.get("additional_emails", "").splitlines()
+        validator = forms.EmailField(max_length=254)
+        addresses = set()
+        for line in lines:
+            value = line.strip().lower()
+            if value and value != email:
+                try:
+                    addresses.add(validator.clean(value))
+                except forms.ValidationError:
+                    self.add_error("additional_emails", f"“{value}”不是有效的邮箱地址。")
+        data["additional_emails"] = addresses
+        if AuthorEmail.objects.filter(address=email).exclude(author_id=self.instance.pk).exists():
+            self.add_error("email", "此邮箱已关联到其他作者。")
+        if AuthorEmail.objects.filter(address__in=addresses).exclude(author_id=self.instance.pk).exists():
+            self.add_error("additional_emails", "其他投稿邮箱中有地址已关联到其他作者。")
+        return data
+
+    @transaction.atomic
+    def save(self, commit=True):
+        if not commit:
+            raise ValueError("AuthorForm saves the profile and its addresses together.")
+        author = super().save()
+        primary = self.cleaned_data["email"]
+        wanted = {primary, *self.cleaned_data["additional_emails"]}
+        author.emails.exclude(address__in=wanted).delete()
+        author.emails.filter(primary=True).exclude(address=primary).update(primary=False)
+        entry, _ = author.emails.get_or_create(address=primary, defaults={"primary": True})
+        if not entry.primary:
+            entry.primary = True
+            entry.save(update_fields=["primary"])
+        existing = set(author.emails.values_list("address", flat=True))
+        AuthorEmail.objects.bulk_create(AuthorEmail(author=author, address=address) for address in wanted - existing)
+        return author
 
 
 class GroupForm(forms.ModelForm):

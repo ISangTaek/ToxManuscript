@@ -1,33 +1,51 @@
 {% extends "base.html" %}{% block content %}
-<div class="intro intro-row"><div>{% if work.state == 'published' %}<a class="back" href="{% url 'published_manuscripts' %}">← 已发表</a>{% else %}<a class="back" href="{% url 'manuscripts' %}">← 稿件库</a>{% endif %}<h1>{{ work.title }}</h1><p>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.first_received|date:"Y-m-d H:i" }}</p></div>{% include "parts/word.html" %}</div>
+<div class="intro">{% if work.state == 'published' %}<a class="back" href="{% url 'published_manuscripts' %}">← 已发表</a>{% else %}<a class="back" href="{% url 'manuscripts' %}">← 稿件库</a>{% endif %}<h1>{{ work.title }}</h1><p>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.first_received|date:"Y-m-d H:i" }}</p></div>
 <div class="workspace-grid detail-grid"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>稿件版本</h2>{% include "parts/status.html" %}</div><div class="card-body">
-{% for version in work.versions.all %}<div class="file-row"><span><strong>第 {{ version.number }} 版</strong>{% if forloop.first %} · 当前稿{% endif %}<small>{{ version.attachment.name }} · {{ version.attachment.incoming.received|date:"m-d H:i" }}</small><a href="{% url 'triage' version.attachment.incoming_id %}">查看原邮件与配图</a></span><a class="button small" href="{% url 'download' version.attachment_id %}">↓ Word</a></div>{% endfor %}
+{% for version in work.versions.all %}<div class="file-row"><span><strong>第 {{ version.number }} 版</strong>{% if forloop.first %} · 当前稿{% endif %}<small>{{ version.attachment.name }} · {{ version.attachment.incoming.received|date:"m-d H:i" }}</small><a href="{% url 'triage' version.attachment.incoming_id %}">查看原邮件与配图</a></span></div>{% endfor %}
 {% if work.revision_note %}<p class="notice">修改意见　{{ work.revision_note }}</p>{% endif %}
 </div></section>
 <section class="panel"><div class="panel-head"><h2>操作记录</h2></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>动作</th></tr></thead><tbody>{% for entry in history %}<tr><td>{{ entry.at|date:"m-d H:i" }}</td><td>{{ entry.actor.label|default:"系统" }}</td><td>{{ entry.action }}<small class="multiline">{{ entry.detail }}</small></td></tr>{% empty %}<tr><td colspan="3">暂无记录</td></tr>{% endfor %}</tbody></table></div></section>
 </div><aside class="stack">
 <section class="panel"><div class="panel-head"><h2>编务操作</h2></div><div class="card-body stack">
-<dl class="metadata"><dt>作者</dt><dd>{{ work.author.name }}</dd><dt>笔名</dt><dd>{{ work.author.pen }}</dd><dt>邮箱</dt><dd>{{ work.author.email }}</dd><dt>负责编辑</dt><dd>{{ work.editor.label|default:"未认领" }}</dd>
+<dl class="metadata"><dt>作者</dt><dd>{{ work.author.name }}</dd><dt>笔名</dt><dd>{{ work.author.pen }}</dd><dt>主邮箱</dt><dd>{{ work.author.email }}</dd><dt>负责编辑</dt><dd>{{ work.editor.label|default:"未认领" }}</dd>
+{% if work.state == 'ready' %}<dt>排版记录</dt><dd>已排版并保存到公众号</dd>{% endif %}
 {% if work.state == 'published' %}
 <dt>实际发表</dt><dd>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}{% if work.article_url %} · <a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% endif %}</dd>
 {% else %}
 <dt>推荐日期</dt><dd>{% if work.slot %}<a href="{% url 'calendar' %}?date={{ work.slot.day|date:'Y-m-d' }}">{{ work.slot.day|date:"Y-m-d" }}</a>{% else %}未排期{% endif %}</dd>
 {% endif %}
 </dl>
+{% if work.state == 'review' %}
+<form method="post" class="toolbar">
+  {% csrf_token %}
+  <button class="button primary" name="action" value="approve">确认为可用存稿</button>
+</form>
+{% endif %}
+{% if can_download %}
+<form method="post" action="{% url 'manuscript' work.pk %}" class="fields" data-claim-form>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="claim">
+  <div><button class="button primary" type="submit" aria-describedby="claim-help">认领排版</button></div>
+  <small id="claim-help" class="muted">{% if work.state == 'ready' %}重新下载当前 Word。{% else %}下载 Word 文档并开始排版。系统将自动标记已排版，正文请在公众号内保存。{% endif %}</small>
+  <p class="muted" role="status" data-claim-status hidden></p>
+</form>
+{% endif %}
+{% if work.state == 'working' or work.state == 'ready' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
+{% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' or work.state == 'review' %}
+<details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
 {% if work.state != 'published' %}
 <form method="post" class="fields">{% csrf_token %}
   <details><summary>填写发表信息（可选）</summary><div class="fields section-gap">
     <label>实际发表日期<input type="date" name="published_day" max="{{ today|date:'Y-m-d' }}"></label>
     <label>公众号文章链接<input type="url" name="article_url" maxlength="200"></label>
   </div></details>
-  <div><button class="button publish" name="action" value="publish">确认已发表</button></div>
+  <div class="toolbar">
+    <button class="button publish small" name="action" value="publish" aria-describedby="publish-help">这是已发表的旧文</button>
+    <span id="publish-help" class="muted">此稿件会收入已发表并不会纳入未来排期</span>
+  </div>
 </form>
 {% endif %}
-{% if work.state == 'pending' or work.state == 'review' %}<form method="post">{% csrf_token %}{% if work.state == 'review' %}<button class="button primary" name="action" value="approve">确认为可用存稿</button>{% else %}<button class="button primary" name="action" value="claim">认领排版</button>{% endif %}</form>{% endif %}
-{% if work.state == 'working' or work.state == 'ready' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}{% if work.state == 'working' %}<button class="button primary" name="action" value="finish">标记已排版</button>{% endif %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
-{% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' or work.state == 'review' %}
-<details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
 </div></section>
 {% if work.state != 'review' %}<section class="panel"><div class="panel-head"><h2>交稿归期</h2></div><div class="card-body"><p>{% if work.assignment %}{{ work.assignment.round.start|date:"m-d" }} 至 {{ work.assignment.round.end|date:"m-d" }}{% else %}未计入征稿轮次{% endif %}</p>
 <details><summary>调整归期</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>归入轮次<select name="assignment"><option value="">不计入指标</option>{% for task in credit %}<option value="{{ task.pk }}" {% if task.pk == work.assignment_id %}selected{% endif %}>{{ task.round.start|date:"Y-m-d" }} 至 {{ task.round.end|date:"m-d" }}</option>{% endfor %}</select></label><label>改记原因<input name="credit_reason" required></label><button class="button" name="action" value="credit">保存归期</button></form></details></div></section>{% endif %}

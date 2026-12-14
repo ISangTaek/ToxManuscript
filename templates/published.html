@@ -20,7 +20,7 @@
 </form>
 <section class="panel table-wrap">
   <table>
-    <thead><tr><th>稿件</th><th>作者 / 编辑</th><th>发表日期</th><th>原文</th><th>发表稿</th></tr></thead>
+    <thead><tr><th>稿件</th><th>作者 / 编辑</th><th>发表日期</th><th>原文</th></tr></thead>
     <tbody>
       {% for work in page %}
       <tr>
@@ -28,9 +28,8 @@
         <td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td>
         <td>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}</td>
         <td>{% if work.article_url %}<a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% else %}—{% endif %}</td>
-        <td>{% if work.published_version %}<a class="button small" href="{% url 'download' work.published_version.attachment_id %}">↓ Word</a>{% else %}{% include "parts/word.html" %}{% endif %}</td>
       </tr>
-      {% empty %}<tr><td colspan="5" class="empty">没有符合条件的已发表稿件。</td></tr>{% endfor %}
+      {% empty %}<tr><td colspan="4" class="empty">没有符合条件的已发表稿件。</td></tr>{% endfor %}
     </tbody>
   </table>
   {% if page.has_other_pages %}

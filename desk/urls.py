@@ -1,20 +1,25 @@
-from django.contrib.auth import views as auth
 from django.urls import path
 
 from editorial import views
 
 urlpatterns = [
-    path("login/", auth.LoginView.as_view(template_name="login.html"), name="login"),
-    path("logout/", auth.LogoutView.as_view(), name="logout"),
+    path("login/", views.DeskLoginView.as_view(), name="login"),
+    path("logout/", views.DeskLogoutView.as_view(), name="logout"),
     path("account/", views.my_account, name="my_account"),
     path("", views.home, name="home"),
+    path("announcements/", views.announcements, name="announcements"),
+    path("announcements/publish/", views.announcement_publish, name="announcement_publish"),
+    path("announcements/<int:pk>/read/", views.announcement_read, name="announcement_read"),
+    path("announcements/<int:pk>/withdraw/", views.announcement_withdraw, name="announcement_withdraw"),
     path("today/", views.editor_dashboard, name="editor_dashboard"),
     path("supply/", views.supply_dashboard, name="supply_dashboard"),
     path("inbox/", views.inbox, name="inbox"),
     path("inbox/sample/", views.receive_sample, name="sample"),
     path("inbox/<int:pk>/", views.triage, name="triage"),
+    path("inbox/<int:pk>/author/", views.triage_author, name="triage_author"),
     path("manuscripts/", views.manuscripts, name="manuscripts"),
     path("manuscripts/collect/", views.manuscript_collect, name="manuscript_collect"),
+    path("manuscripts/inventory/", views.manuscript_inventory, name="manuscript_inventory"),
     path("manuscripts/history/", views.history_review, name="history_review"),
     path("manuscripts/published/", views.published_manuscripts, name="published_manuscripts"),
     path("manuscripts/<int:pk>/", views.manuscript, name="manuscript"),

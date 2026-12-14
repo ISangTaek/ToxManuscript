@@ -1,3 +1,79 @@
+const claimForm = document.querySelector("[data-claim-form]");
+if (claimForm) {
+  const button = claimForm.querySelector("button");
+  const status = claimForm.querySelector("[data-claim-status]");
+  claimForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    button.disabled = true;
+    status.hidden = false;
+    status.textContent = "正在准备 Word 文件……";
+    try {
+      const response = await fetch(claimForm.getAttribute("action") || window.location.href, {
+        method: "POST", body: new FormData(claimForm), headers: { "Accept": "application/json" }
+      });
+      if (response.redirected) {
+        window.location.assign(response.url);
+        return;
+      }
+      if (!response.ok) {
+        const error = response.headers.get("Content-Type")?.includes("application/json")
+          ? (await response.json()).error : null;
+        throw new Error(error || "下载失败，请刷新页面后重试。");
+      }
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const encodedName = disposition.match(/filename\*=utf-8''([^;]+)/i);
+      const quotedName = disposition.match(/filename="((?:\\.|[^"\\])*)"/i);
+      const link = document.createElement("a");
+      link.download = encodedName ? decodeURIComponent(encodedName[1])
+        : quotedName ? quotedName[1].replace(/\\(.)/g, "$1") : "稿件.docx";
+      link.href = URL.createObjectURL(await response.blob());
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.location.reload();
+    } catch (error) {
+      status.textContent = error.message || "下载失败，请重试。";
+      button.disabled = false;
+    }
+  });
+}
+
+const announcementBoard = document.querySelector("[data-announcement-board]");
+if (announcementBoard) {
+  const slides = [...announcementBoard.querySelectorAll("[data-announcement-slide]")];
+  if (slides.length > 1) {
+    const controls = announcementBoard.querySelector("[data-announcement-controls]");
+    const position = controls.querySelector("[data-announcement-position]");
+    const toggle = controls.querySelector("[data-announcement-toggle]");
+    let current = 0;
+    let playing = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function showSlide(index) {
+      current = (index + slides.length) % slides.length;
+      slides.forEach((slide, i) => { slide.hidden = i !== current; });
+      position.textContent = (current + 1) + " / " + slides.length;
+    }
+    function updateToggle() {
+      toggle.textContent = playing ? "暂停轮播" : "继续轮播";
+    }
+    controls.hidden = false;
+    showSlide(0);
+    updateToggle();
+    controls.querySelectorAll("[data-announcement-step]").forEach(button => {
+      button.addEventListener("click", () => showSlide(current + Number(button.dataset.announcementStep)));
+    });
+    toggle.addEventListener("click", () => {
+      playing = !playing;
+      updateToggle();
+    });
+    window.setInterval(() => {
+      if (playing && !document.hidden && !announcementBoard.matches(":hover, :focus-within")) {
+        showSlide(current + 1);
+      }
+    }, 8000);
+  }
+}
+
 const taskToggle = document.querySelector("#select-tasks");
 if (taskToggle) {
   const tasks = [...document.querySelectorAll('input[name="tasks"]')];

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro intro-row">
+  <div><h1>公告系统</h1><p>查看发给你的系统公告</p></div>
+  {% if user.can_manage %}<a class="button primary" href="{% url 'announcement_publish' %}">＋ 发布公告</a>{% endif %}
+</div>
+<div class="{% if user.can_manage or sent.paginator.count %}workspace-grid{% endif %}">
+  <section class="panel">
+    <div class="panel-head"><h2>我收到的</h2></div>
+    {% for delivery in received %}{% with notice=delivery.announcement %}
+    <article class="card-body announcement-entry">
+      <div class="toolbar">
+        <time class="announcement-date" datetime="{{ notice.published_at|date:'c' }}">{{ notice.published_at|date:"Y-m-d H:i" }} · {{ notice.author.label }}</time>
+        {% if delivery.read_at %}<span class="pill blue">已读</span>{% else %}<span class="pill red">未读</span>{% endif %}
+      </div>
+      <h3>{{ notice.title }}</h3>
+      <p class="announcement-body">{{ notice.body }}</p>
+      {% if not delivery.read_at %}
+      <form method="post" action="{% url 'announcement_read' notice.pk %}">
+        {% csrf_token %}<button class="button small" type="submit">标记已读</button>
+      </form>
+      {% endif %}
+    </article>
+    {% endwith %}{% empty %}<p class="card-body muted">暂无收到的公告。</p>{% endfor %}
+    {% if received.has_other_pages %}
+    <div class="panel-head toolbar" aria-label="收到的公告翻页">
+      {% if received.has_previous %}<a href="{% querystring received=received.previous_page_number %}">上一页</a>{% endif %}
+      <span>第 {{ received.number }} / {{ received.paginator.num_pages }} 页</span>
+      {% if received.has_next %}<a href="{% querystring received=received.next_page_number %}">下一页</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% if user.can_manage or sent.paginator.count %}
+  <section class="panel">
+    <div class="panel-head"><h2>我发布的</h2></div>
+    {% for notice in sent %}
+    <article class="card-body announcement-entry">
+      <div class="toolbar">
+        <time class="announcement-date" datetime="{{ notice.published_at|date:'c' }}">{{ notice.published_at|date:"Y-m-d H:i" }}</time>
+        {% if notice.withdrawn_at %}<span class="pill ink">已撤下</span>{% else %}<span class="pill blue">已发布</span>{% endif %}
+      </div>
+      <h3>{{ notice.title }}</h3>
+      <p class="announcement-body">{{ notice.body }}</p>
+      <div class="toolbar">
+        <span class="muted">{{ notice.recipient_count }} 个接收账户</span>
+        {% if not notice.withdrawn_at %}
+        <details>
+          <summary>撤下公告</summary>
+          <form method="post" class="section-gap" action="{% url 'announcement_withdraw' notice.pk %}">
+            {% csrf_token %}<button class="button danger small" type="submit">确认撤下</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </article>
+    {% empty %}<p class="card-body muted">暂无已发布公告。</p>{% endfor %}
+    {% if sent.has_other_pages %}
+    <div class="panel-head toolbar" aria-label="发布的公告翻页">
+      {% if sent.has_previous %}<a href="{% querystring sent=sent.previous_page_number %}">上一页</a>{% endif %}
+      <span>第 {{ sent.number }} / {{ sent.paginator.num_pages }} 页</span>
+      {% if sent.has_next %}<a href="{% querystring sent=sent.next_page_number %}">下一页</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

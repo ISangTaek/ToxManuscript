@@ -1,0 +1,26 @@
+<section class="panel announcement-board" data-announcement-board aria-labelledby="announcement-heading">
+  <div class="panel-head">
+    <div><h2 id="announcement-heading">公告栏</h2><span>近期系统动态</span></div>
+    <a href="{% url 'announcements' %}">查看公告 →</a>
+  </div>
+  {% for delivery in unread %}{% with notice=delivery.announcement %}
+  <article class="card-body announcement-slide" data-announcement-slide>
+    <p class="announcement-date"><time datetime="{{ notice.published_at|date:'c' }}">{{ notice.published_at|date:"m-d H:i" }}</time> · {{ notice.author.label }}</p>
+    <h3>{{ notice.title }}</h3>
+    <p class="announcement-body">{{ notice.body }}</p>
+    <form method="post" action="{% url 'announcement_read' notice.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="from_home" value="1">
+      <button class="button small" type="submit">标记已读</button>
+    </form>
+  </article>
+  {% endwith %}{% empty %}
+  <p class="card-body muted">暂无未读公告。</p>
+  {% endfor %}
+  <div class="announcement-controls" data-announcement-controls hidden>
+    <span data-announcement-position></span>
+    <button class="button small" type="button" data-announcement-step="-1" aria-label="上一条公告">‹</button>
+    <button class="button small" type="button" data-announcement-step="1" aria-label="下一条公告">›</button>
+    <button class="button small" type="button" data-announcement-toggle>暂停轮播</button>
+  </div>
+</section>

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="intro">
+  <a class="back" href="{% url 'announcements' %}">← 公告系统</a>
+  <h1>发布公告</h1>
+</div>
+<form method="post" class="panel card-body fields announcement-composer">
+  {% csrf_token %}{{ form.non_field_errors }}
+  <label for="{{ form.title.id_for_label }}">标题{{ form.title }}</label>{{ form.title.errors }}
+  <label for="{{ form.body.id_for_label }}">公告内容{{ form.body }}</label>{{ form.body.errors }}
+  <fieldset class="recipient-fieldset">
+    <legend>接收账户</legend>{{ form.recipients.errors }}
+    <p class="muted">公告将出现在所选账户的首页。</p>
+    <div class="recipient-grid">
+      {% for choice in form.recipients %}<label class="check">{{ choice.tag }} {{ choice.choice_label }}</label>{% endfor %}
+    </div>
+  </fieldset>
+  <div class="toolbar">
+    <button class="button primary" type="submit">发布公告</button>
+    <a class="button" href="{% url 'announcements' %}">取消</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,4 +1,37 @@
 {% extends "base.html" %}{% block content %}
-<div class="intro"><h1>操作记录</h1><p>查看分拣、排期、排版和系统设置的变更</p></div>
-<div class="panel table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>记录</th></tr></thead><tbody>{% for item in history %}<tr><td>{{ item.at|date:"Y-m-d H:i" }}</td><td>{{ item.actor.label|default:"系统" }}</td><td>{{ item.action }}</td><td>{% if item.manuscript %}<a href="{% url 'manuscript' item.manuscript_id %}">{{ item.manuscript.title }}</a>{% endif %}<small class="multiline">{{ item.detail }}</small></td></tr>{% empty %}<tr><td colspan="4" class="empty">暂无操作记录。</td></tr>{% endfor %}</tbody></table></div>
+<div class="intro"><h1>操作记录</h1><p>按操作人查看登录、下载和编务变更。相邻操作间隔超过 30 分钟时另起一组。</p></div>
+<div class="stack">
+  {% for group in groups %}
+  <section class="panel audit-group">
+    <div class="panel-head">
+      <div><h2>{{ group.actor.label|default:"系统" }}</h2>{% if group.actor and group.actor.label != group.actor.username %}<span>{{ group.actor.username }}</span>{% endif %}</div>
+      <span>{{ group.count }} 条操作</span>
+    </div>
+    {% for session in group.sessions %}
+    <details class="audit-session">
+      <summary>
+        <strong>{{ session.last.at|date:"Y-m-d H:i" }}{% if session|length > 1 %} 至 {{ session.0.at|date:"m-d H:i" }}{% endif %}</strong>
+        <span>{{ session|length }} 条 · 最近：{{ session.0.action }}</span>
+      </summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>时间</th><th>操作</th><th>记录</th></tr></thead>
+        <tbody>{% for item in session %}
+        <tr><td>{{ item.at|date:"m-d H:i:s" }}</td><td>{{ item.action }}</td><td>
+          {% if item.manuscript %}<a href="{% url 'manuscript' item.manuscript_id %}">{{ item.manuscript.title }}</a>{% endif %}
+          {% if item.detail %}<small class="multiline">{{ item.detail }}</small>{% endif %}
+        </td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    </details>
+    {% endfor %}
+  </section>
+  {% empty %}<p class="panel empty">暂无操作记录。</p>{% endfor %}
+  {% if page.has_other_pages %}
+  <div class="panel panel-head toolbar" aria-label="操作记录翻页">
+    {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">上一页</a>{% endif %}
+    <span>第 {{ page.number }} / {{ page.paginator.num_pages }} 页</span>
+    {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

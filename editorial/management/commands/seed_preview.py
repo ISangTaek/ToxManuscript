@@ -29,7 +29,9 @@ class Command(BaseCommand):
                 ("周言", "言之", "zhou"), ("沈清禾", "清禾", "shen"), ("苏闻", "纸声", "su"),
                 ("唐越", "偶记", "tang"), ("梁予安", "南窗", "liang"),
             ]:
-                people.append(Author.objects.create(name=name, pen=pen, email=f"{address}@example.test"))
+                author = Author.objects.create(name=name, pen=pen)
+                author.emails.create(address=f"{address}@example.test", primary=True)
+                people.append(author)
             group = AuthorGroup.objects.create(name="前沿研究供稿组")
             group.authors.set(people)
             channels = []

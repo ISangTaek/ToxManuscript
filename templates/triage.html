@@ -5,10 +5,35 @@
 <div class="card-body"><div class="mail-body">{{ item.body|default:"暂无纯文本正文" }}</div>
 {% if item.cloud_error %}<p class="notice">{{ item.cloud_error }}</p>{% endif %}
 {% for link in cloud_links %}<p><a href="{{ link }}" target="_blank" rel="noopener noreferrer">打开原云附件{% if cloud_links|length > 1 %} {{ forloop.counter }}{% endif %} ↗</a></p>{% endfor %}
-{% for att in item.attachments.all %}<div class="file-row"><span>▱ {{ att.name }}<small>{{ att.size|filesizeformat }}</small></span><a class="button small" href="{% url 'download' att.pk %}">↓ 下载</a></div>{% empty %}<p class="muted">邮件没有附件。</p>{% endfor %}
+{% for att in item.attachments.all %}<div class="file-row"><span>▱ {{ att.name }}<small>{{ att.size|filesizeformat }}</small></span>{% if not att.is_word %}<a class="button small" href="{% url 'download' att.pk %}">下载附件</a>{% endif %}</div>{% empty %}<p class="muted">邮件没有附件。</p>{% endfor %}
 {% for version in filed %}<p><a href="{% url 'manuscript' version.manuscript_id %}">{{ version.manuscript.title }} · 第 {{ version.number }} 版 →</a></p>{% endfor %}</div></section>
 <section class="panel"><div class="panel-head"><h2>分拣</h2></div><div class="card-body">
-{% if item.state == 'pending' %}<p class="notice">{{ item.reason|default:"请核对作者、栏目和主稿。" }}</p>
+{% if item.state == 'pending' %}<p class="notice">{{ triage_reason|default:"请核对作者、栏目和主稿。" }}</p>
+{% if sender_author %}
+<p>发件邮箱已关联到 <strong>{{ sender_author.name }}</strong>。</p>
+{% elif sender_author_form %}
+<div class="stack section-gap">
+  <details class="attachment-triage">
+    <summary>关联已有作者</summary>
+    <form method="post" class="fields section-gap" action="{% url 'triage_author' item.pk %}">
+      {% csrf_token %}
+      <label>作者<select name="author" required>
+        <option value="">请选择作者</option>
+        {% for author in authors %}<option value="{{ author.pk }}">{{ author.name }} · {{ author.pen }}</option>{% endfor %}
+      </select></label>
+      <div><button class="button primary" name="action" value="link">关联发件邮箱</button></div>
+    </form>
+  </details>
+  <details class="attachment-triage">
+    <summary>登记新作者</summary>
+    <form method="post" class="fields section-gap" action="{% url 'triage_author' item.pk %}">
+      {% csrf_token %}
+      {{ sender_author_form }}
+      <div><button class="button primary" name="action" value="create">登记作者并关联邮箱</button></div>
+    </form>
+  </details>
+</div>
+{% endif %}
 {% if entries %}
 <p class="muted">{{ filed|length }} 份已登记，{{ entries|length }} 份 Word 待登记。</p>
 {% for draft in entries %}

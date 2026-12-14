@@ -69,8 +69,9 @@ class SubmissionMatcher:
     def __init__(self):
         self.authors_by_email = {}
         self.author_names = {}
-        for author in Author.objects.all():
-            self.authors_by_email[author.email] = author
+        for author in Author.objects.prefetch_related("emails"):
+            for email in author.emails.all():
+                self.authors_by_email[email.address] = author
             self.author_names[author] = {normalized(name) for name in (
                 author.name, author.pen, *author.pen_aliases.splitlines()
             ) if name.strip()}
@@ -91,7 +92,7 @@ class SubmissionMatcher:
             return None, "Word 署名对应多位已登记作者"
         if bylines:
             return None, f"Word 署名未匹配作者档案（{bylines[0][:24]}）"
-        sender = self.authors_by_email.get(incoming.sender)
+        sender = self.authors_by_email.get(incoming.sender.strip().lower())
         for title in (stem,) if sender else (stem, incoming.subject):
             named = {author for author, names in self.author_names.items() if mentions(title, names)}
             if len(named) == 1:
@@ -209,7 +210,7 @@ def register_pending(*, review=False):
 
 
 @transaction.atomic
-def inventory_pending():
+def inventory_pending(*, actor=None):
     system = desk_lock()
     matcher = SubmissionMatcher()
     count = 0
@@ -253,7 +254,7 @@ def inventory_pending():
             detail += f"，栏目由「{previous.name}」调整为「{channel.name}」"
         work.state = Manuscript.State.PENDING
         work.save(update_fields=fields)
-        audit(None, "自动盘点通过", detail, work)
+        audit(actor, "自动盘点通过", detail, work)
         channels.add(channel)
         count += 1
     for channel in channels:

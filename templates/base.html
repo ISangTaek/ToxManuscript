@@ -1,6 +1,6 @@
 {% load static %}<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ heading }} · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}"><script src="{% static 'desk.js' %}" defer></script>
+<title>{{ heading }} · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}?v=20261214"><script src="{% static 'desk.js' %}?v=20261214" defer></script>
 </head><body>
 <a class="skip" href="#main">跳到内容</a>
 <div class="shell">
@@ -8,9 +8,10 @@
 <a class="brand" href="{% url 'home' %}"><span class="seal" aria-hidden="true">未<br>毒</span><span><strong>未毒先知</strong><small>公众号投稿管理</small></span></a>
 <nav aria-label="主导航">
 <div class="nav-label">编务中心</div>
-<a class="{% if active == 'home' %}selected{% endif %}" href="{% url 'home' %}"><i>▤</i>{% if user.is_admin %}系统管理{% elif user.can_manage %}供稿总览{% else %}今日编务{% endif %}</a>
-{% if user.is_admin %}<a class="{% if active == 'supply' %}selected{% endif %}" href="{% url 'supply_dashboard' %}"><i>◫</i>供稿总览</a>{% endif %}
-{% if user.can_manage %}<a class="{% if active == 'today' %}selected{% endif %}" href="{% url 'editor_dashboard' %}"><i>▤</i>今日编务</a>{% endif %}
+<a class="{% if active == 'home' %}selected{% endif %}" href="{% url 'home' %}"><i>▤</i>系统管理</a>
+<a class="{% if active == 'announcements' %}selected{% endif %}" href="{% url 'announcements' %}"><i>◈</i>公告系统</a>
+{% if user.can_manage %}<a class="{% if active == 'supply' %}selected{% endif %}" href="{% url 'supply_dashboard' %}"><i>◫</i>供稿总览</a>{% endif %}
+<a class="{% if active == 'today' %}selected{% endif %}" href="{% url 'editor_dashboard' %}"><i>▤</i>今日编务</a>
 <a class="{% if active == 'inbox' %}selected{% endif %}" href="{% url 'inbox' %}"><i>✉</i>收件与分拣{% if pending_mail_count %}<span class="nav-count" aria-label="{{ pending_mail_count }} 封待分拣邮件">{{ pending_mail_count }}</span>{% endif %}</a>
 <a class="{% if active == 'manuscripts' %}selected{% endif %}" href="{% url 'manuscripts' %}"><i>▱</i>稿件库{% if pending_review_count %}<span class="nav-count" aria-label="{{ pending_review_count }} 篇待盘点稿件">{{ pending_review_count }}</span>{% endif %}</a>
 <a class="{% if active == 'published' %}selected{% endif %}" href="{% url 'published_manuscripts' %}"><i>✓</i>已发表</a>

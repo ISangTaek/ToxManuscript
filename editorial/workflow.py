@@ -110,6 +110,15 @@ def apply_slots(slots, planned):
 
 def refresh_channel(channel, system):
     today = timezone.localdate()
+    # A manually added date is an exception to the weekly rule. A manually
+    # placed manuscript on a regular date still follows the weekly rule.
+    valid_days = set(channel.weekdays)
+    regular = Slot.objects.filter(channel=channel, day__gte=today, extra=False).exclude(
+        manuscript__state=Manuscript.State.PUBLISHED
+    )
+    obsolete = [pk for pk, day in regular.values_list("pk", "day") if day.weekday() not in valid_days]
+    if obsolete:
+        Slot.objects.filter(pk__in=obsolete).delete()
     manuscripts = list(Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
                        .exclude(slot__in=marked_past_slots(channel, today)).order_by("queue_time", "pk"))
     slots = future_slots(channel, today, len(manuscripts))
@@ -120,7 +129,7 @@ def refresh_channel(channel, system):
     for slot in slots:
         pinned = slot.manual and slot.manuscript_id in anchors
         plan[slot.pk] = (slot.manuscript_id if pinned else next(queue, None), pinned)
-    if apply_slots(slots, plan):
+    if apply_slots(slots, plan) or obsolete:
         system.calendar_version += 1
         system.save(update_fields=["calendar_version"])
 

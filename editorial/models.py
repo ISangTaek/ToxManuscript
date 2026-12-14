@@ -3,6 +3,7 @@ from uuid import uuid4
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.validators import DomainNameValidator, MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 
@@ -62,7 +63,6 @@ class Author(models.Model):
     name = models.CharField("真实姓名", max_length=50)
     pen = models.CharField("笔名", max_length=80, unique=True)
     pen_aliases = models.TextField("其他署名", blank=True, help_text="每行填写一个曾用于稿件的署名。")
-    email = models.EmailField("投稿邮箱", unique=True)
     active = models.BooleanField("参与供稿", default=True)
 
     class Meta:
@@ -71,8 +71,26 @@ class Author(models.Model):
     def __str__(self):
         return f"{self.name} · {self.email}"
 
+    @property
+    def email(self):
+        return next((entry.address for entry in self.emails.all() if entry.primary), "")
+
+
+class AuthorEmail(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE, related_name="emails")
+    address = models.EmailField("投稿邮箱")
+    primary = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-primary", "address"]
+        constraints = [
+            models.UniqueConstraint(Lower("address"), name="author_email_address_unique"),
+            models.UniqueConstraint(fields=["author"], condition=models.Q(primary=True),
+                                    name="author_email_one_primary"),
+        ]
+
     def save(self, *args, **kwargs):
-        self.email = self.email.strip().lower()
+        self.address = self.address.strip().lower()
         super().save(*args, **kwargs)
 
 
@@ -230,6 +248,7 @@ class Slot(models.Model):
     day = models.DateField()
     manuscript = models.OneToOneField(Manuscript, related_name="slot", null=True, blank=True, on_delete=models.PROTECT)
     manual = models.BooleanField(default=False)
+    extra = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["day", "channel__order", "pk"]
@@ -245,6 +264,29 @@ class Audit(models.Model):
 
     class Meta:
         ordering = ["-at", "-pk"]
+
+
+class Announcement(models.Model):
+    title = models.CharField("标题", max_length=120)
+    body = models.TextField("公告内容", max_length=4000)
+    author = models.ForeignKey(Account, related_name="posted_announcements", on_delete=models.PROTECT)
+    recipients = models.ManyToManyField(Account, through="AnnouncementDelivery", related_name="announcements")
+    published_at = models.DateTimeField(default=timezone.now)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-published_at", "-pk"]
+
+
+class AnnouncementDelivery(models.Model):
+    announcement = models.ForeignKey(Announcement, related_name="deliveries", on_delete=models.CASCADE)
+    recipient = models.ForeignKey(Account, related_name="announcement_deliveries", on_delete=models.PROTECT)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["announcement", "recipient"], name="unique_announcement_recipient"),
+        ]
 
 
 class Reminder(models.Model):

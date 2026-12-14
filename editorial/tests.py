@@ -13,7 +13,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .mailbox import collect_mail_if_due, docx, encrypt_token, ingest, mail_token, sample_mail
-from .models import Account, Assignment, Audit, Author, Campaign, Channel, Incoming, Manuscript, Reminder, Slot, System
+from .models import (
+    Account, Announcement, AnnouncementDelivery, Assignment, Attachment, Audit, Author, AuthorEmail,
+    Campaign, Channel, Incoming, Manuscript, Reminder, Slot, System,
+)
 from .workflow import advance_campaign, refresh_channel, round_end
 
 
@@ -24,7 +27,8 @@ class WorkflowTests(TestCase):
         cls.editor = Account.objects.create_user("editor-test", password="TestPass!301", role="editor")
         cls.chief = Account.objects.create_user("chief-test", role="chief")
         cls.admin = Account.objects.create_user("admin-test", role="admin")
-        cls.author = Author.objects.create(name="测试作者", pen="纸一", email="author@example.test")
+        cls.author = Author.objects.create(name="测试作者", pen="纸一")
+        cls.author.emails.create(address="author@example.test", primary=True)
         cls.channel = Channel.objects.create(name="论文解析", aliases="单篇精读", weekdays=list(range(7)))
         cls.policy = Channel.objects.create(name="政策法规追踪", weekdays=[1])
         cls.campaign = Campaign.objects.create(name="双周", channel=cls.channel, start=today - timedelta(days=3),
@@ -47,7 +51,49 @@ class WorkflowTests(TestCase):
                                   timezone.now() + timedelta(minutes=minutes))
         return Manuscript.objects.filter(versions__attachment__incoming=incoming).first(), incoming
 
-    def test_roles_have_distinct_homes_and_server_side_restrictions(self):
+    def test_editor_can_link_sender_and_use_alias_for_future_submissions(self):
+        sender = "secondary@example.test"
+        incoming, _ = sample_mail(sender, "【论文解析】待关联", "secondary-first", timezone.now())
+        path = reverse("triage", args=[incoming.pk])
+        self.assertContains(self.client.get(path), "关联已有作者")
+        response = self.client.post(reverse("triage_author", args=[incoming.pk]), {
+            "action": "link", "author": self.author.pk, "email": "unrelated@example.test",
+        }, follow=True)
+        self.assertContains(response, "发件邮箱已关联到")
+        self.assertEqual(response.context["entries"][0]["author"], self.author)
+        self.assertEqual(self.author.email, "author@example.test")
+        other = Author.objects.create(name="另一作者", pen="初九")
+        response = self.client.post(reverse("triage_author", args=[incoming.pk]), {
+            "action": "link", "author": other.pk,
+        }, follow=True)
+        self.assertContains(response, "此发件邮箱已关联作者")
+        self.assertEqual(AuthorEmail.objects.get(address=sender).author, self.author)
+        new_mail, _ = sample_mail(sender.upper(), "【论文解析】后续投稿", "secondary-new", timezone.now())
+        self.assertEqual(Manuscript.objects.get(versions__attachment__incoming=new_mail).author, self.author)
+
+    def test_editor_can_register_new_sender_and_chief_can_change_primary_email(self):
+        sender = "new-author@example.test"
+        incoming, _ = sample_mail(sender, "【论文解析】新作者稿", "new-author-first", timezone.now())
+        response = self.client.post(reverse("triage_author", args=[incoming.pk]), {
+            "action": "create", "name": "新作者", "pen": "夏禾", "email": self.author.email,
+        }, follow=True)
+        self.assertContains(response, "已登记新作者")
+        new_author = Author.objects.get(pen="夏禾")
+        self.assertEqual(new_author.email, sender)
+        self.assertEqual(response.context["entries"][0]["author"], new_author)
+        self.client.force_login(self.chief)
+        path = reverse("settings_edit", args=["authors", new_author.pk])
+        fields = {"name": new_author.name, "pen": new_author.pen, "email": "Main@example.test", "active": "on"}
+        response = self.client.post(path, {**fields, "additional_emails": self.author.email.upper()})
+        self.assertContains(response, "已关联到其他作者")
+        self.assertEqual(new_author.email, sender)
+        self.assertRedirects(self.client.post(path, {**fields, "additional_emails": sender}),
+                             reverse("settings_list", args=["authors"]))
+        self.assertEqual(new_author.email, "main@example.test")
+        self.assertEqual(set(new_author.emails.values_list("address", flat=True)), {"main@example.test", sender})
+
+    def test_roles_share_system_landing_and_keep_server_side_restrictions(self):
+        self.assertContains(self.client.get("/"), "<h1>系统管理</h1>", html=True)
         self.assertContains(self.client.get("/"), "今日编务")
         self.assertNotContains(self.client.get("/"), "征稿周期")
         self.assertEqual(self.client.get("/campaigns/").status_code, 403)
@@ -56,7 +102,7 @@ class WorkflowTests(TestCase):
         home = self.client.get("/")
         self.assertContains(home, "供稿总览")
         upcoming = Slot.objects.filter(channel=self.policy, day__gte=timezone.localdate()).first()
-        self.assertContains(home, f"?date={upcoming.day.isoformat()}")
+        self.assertContains(self.client.get(reverse("supply_dashboard")), f"?date={upcoming.day.isoformat()}")
         self.assertNotContains(home, "账号与角色")
         self.assertEqual(self.client.get("/mail/").status_code, 403)
         self.client.force_login(self.admin)
@@ -67,8 +113,59 @@ class WorkflowTests(TestCase):
         })
         self.assertRedirects(response, "/settings/accounts/")
         self.client.logout()
-        self.assertTrue(self.client.login(username="new-editor", password="Editorial!941-local"))
-        self.assertContains(self.client.get("/"), "今日编务")
+        self.assertRedirects(self.client.post(reverse("login"), {
+            "username": "new-editor", "password": "Editorial!941-local",
+        }), "/")
+        self.assertContains(self.client.get("/"), "<h1>系统管理</h1>", html=True)
+        self.assertTrue(Audit.objects.filter(actor__username="new-editor", action="账号登录").exists())
+
+    def test_announcement_visibility_read_status_and_author_withdrawal(self):
+        publish = reverse("announcement_publish")
+        self.assertEqual(self.client.post(publish).status_code, 403)
+        self.client.force_login(self.chief)
+        inactive = Account.objects.create_user("inactive-test", is_active=False)
+        form_data = {"title": "仅通知所选账户", "body": "系统公告测试"}
+        self.assertContains(self.client.get(publish), self.editor.username)
+        self.assertNotContains(self.client.get(publish), inactive.username)
+        self.assertEqual(self.client.post(publish, {**form_data, "recipients": [inactive.pk]}).status_code, 200)
+        self.assertFalse(Announcement.objects.exists())
+        self.assertRedirects(self.client.post(publish, {
+            **form_data, "recipients": [self.editor.pk, self.admin.pk],
+        }), reverse("announcements"))
+        notice = Announcement.objects.get()
+        read = reverse("announcement_read", args=[notice.pk])
+        withdraw = reverse("announcement_withdraw", args=[notice.pk])
+        self.assertNotContains(self.client.get("/"), notice.title)
+        self.assertEqual(self.client.post(read).status_code, 404)
+        self.client.force_login(self.editor)
+        self.assertContains(self.client.get("/"), notice.title)
+        self.assertRedirects(self.client.post(read, {"from_home": "1"}), "/")
+        self.assertNotContains(self.client.get("/"), notice.title)
+        self.assertContains(self.client.get(reverse("announcements")), notice.title)
+        self.assertIsNotNone(AnnouncementDelivery.objects.get(announcement=notice, recipient=self.editor).read_at)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get("/"), notice.title)
+        self.assertEqual(self.client.post(withdraw).status_code, 404)
+        self.client.force_login(self.chief)
+        self.assertRedirects(self.client.post(withdraw), reverse("announcements"))
+        self.assertContains(self.client.get(reverse("announcements")), "已撤下")
+        self.client.force_login(self.admin)
+        self.assertNotContains(self.client.get("/"), notice.title)
+        self.assertNotContains(self.client.get(reverse("announcements")), notice.title)
+
+    def test_audit_groups_each_actors_consecutive_actions(self):
+        at = timezone.now()
+        Audit.objects.create(actor=self.editor, action="第 1 次登录", at=at - timedelta(hours=2))
+        Audit.objects.create(actor=self.editor, action="第 2 次登录", at=at - timedelta(minutes=10))
+        Audit.objects.create(actor=self.admin, action="维护账号", at=at - timedelta(minutes=5))
+        Audit.objects.create(actor=self.editor, action="下载主稿", at=at)
+        self.assertEqual(self.client.get(reverse("audit")).status_code, 403)
+        self.client.force_login(self.chief)
+        response = self.client.get(reverse("audit"))
+        groups = {group["actor"].pk: group["sessions"] for group in response.context["groups"]}
+        self.assertEqual([[item.action for item in group] for group in groups[self.editor.pk]],
+                         [["下载主稿", "第 2 次登录"], ["第 1 次登录"]])
+        self.assertEqual(len(groups[self.admin.pk]), 1)
 
     def test_manual_sort_download_and_revision_keeps_credit(self):
         _, pending = self.sample("未标注", subject="投稿 · 无栏目")
@@ -80,13 +177,26 @@ class WorkflowTests(TestCase):
         })
         first = Manuscript.objects.get(title="分拣后的稿件")
         self.assertEqual(first.state, Manuscript.State.REVIEW)
-        self.client.post(reverse("manuscript", args=[first.pk]), {"action": "approve"})
+        path = reverse("manuscript", args=[first.pk])
+        self.client.post(path, {"action": "approve"})
         first.refresh_from_db()
         att = first.current.attachment
-        response = self.client.get(reverse("download", args=[att.pk]))
+        self.assertEqual(self.client.get(reverse("download", args=[att.pk])).status_code, 404)
+        self.assertContains(self.client.get(path), "认领排版")
+        response = self.client.post(path, {"action": "claim"}, HTTP_ACCEPT="application/json")
         self.assertEqual(response.status_code, 200)
         with ZipFile(BytesIO(b"".join(response.streaming_content))) as file:
             self.assertIn("word/document.xml", file.namelist())
+        response.close()
+        first.refresh_from_db()
+        self.assertEqual(first.state, Manuscript.State.READY)
+        self.assertEqual(first.editor, self.editor)
+        self.assertTrue(Audit.objects.filter(manuscript=first, actor=self.editor, action="下载稿件 Word").exists())
+        self.assertContains(self.client.get(path), "已排版并保存到公众号")
+        self.assertRedirects(self.client.post(path, {"action": "release"}), path)
+        first.refresh_from_db()
+        self.assertEqual(first.state, Manuscript.State.PENDING)
+        self.assertIsNone(first.editor)
         second, _ = self.sample("后续稿件", 1)
         original_day = first.slot.day
         self.client.post(reverse("manuscript", args=[first.pk]), {"action": "revise", "note": "请补充研究方法。"})
@@ -110,8 +220,7 @@ class WorkflowTests(TestCase):
         first, _ = self.sample("今日稿", 0)
         second, _ = self.sample("急稿", 1)
         path = reverse("manuscript", args=[first.pk])
-        self.client.post(path, {"action": "claim"})
-        self.client.post(path, {"action": "finish"})
+        self.client.post(path, {"action": "claim"}).close()
         plan = {"version": System.current().calendar_version, "work": second.pk, "target": first.slot.pk}
         original_day = first.slot.day
         self.assertContains(self.client.get("/calendar/"), "今日稿")
@@ -127,14 +236,32 @@ class WorkflowTests(TestCase):
         self.assertEqual(Slot.objects.get(manuscript=second).day, original_day)
         self.assertEqual(self.client.post("/calendar/move/", {**plan, "commit": "1"}).status_code, 409)
 
+    def test_claim_does_not_change_status_if_word_is_missing(self):
+        work, incoming = self.sample("缺失的 Word")
+        path = reverse("manuscript", args=[work.pk])
+        work.current.attachment.file.delete(save=False)
+        response = self.client.post(path, {"action": "claim"}, HTTP_ACCEPT="application/json")
+        self.assertEqual(response.status_code, 409)
+        work.refresh_from_db()
+        self.assertEqual(work.state, Manuscript.State.PENDING)
+        self.assertIsNone(work.editor)
+        self.assertFalse(Audit.objects.filter(manuscript=work, action="下载稿件 Word").exists())
+
+        picture = Attachment.objects.create(incoming=incoming, name="配图.png", size=4)
+        picture.file.save("figure.png", SimpleUploadedFile("figure.png", b"test"))
+        response = self.client.get(reverse("download", args=[picture.pk]))
+        self.assertEqual(b"".join(response.streaming_content), b"test")
+        response.close()
+        self.assertTrue(Audit.objects.filter(actor=self.editor, action="下载邮件附件", detail__contains="配图.png").exists())
+
     def test_confirm_published_frees_slot_and_moves_manuscript_to_archive(self):
         work, _ = self.sample("已发表样稿")
         successor, _ = self.sample("后续排期样稿", 1)
         slot = work.slot
         date = slot.day.isoformat()
         page = self.client.get(reverse("manuscript", args=[work.pk]))
-        self.assertContains(page, 'class="button publish"')
-        self.assertContains(page, "确认已发表")
+        self.assertContains(page, 'class="button publish small"')
+        self.assertContains(page, "这是已发表的旧文")
         self.assertRedirects(self.client.post(reverse("manuscript", args=[work.pk]), {
             "action": "publish", "published_day": date, "article_url": "https://example.com/article",
         }), reverse("published_manuscripts"))
@@ -148,6 +275,38 @@ class WorkflowTests(TestCase):
         archive = self.client.get(reverse("published_manuscripts"), {"date": date})
         self.assertContains(archive, work.title)
         self.assertContains(archive, "https://example.com/article")
+
+    def test_saving_frequency_rebuilds_calendar_even_for_occupied_slots(self):
+        today = timezone.localdate()
+        work, _ = self.sample("等待改期的稿件")
+        work.state = Manuscript.State.READY
+        work.editor = self.editor
+        work.save(update_fields=["state", "editor"])
+        old_slot = work.slot
+        self.assertEqual(old_slot.day, today)
+        Slot.objects.filter(pk=old_slot.pk).update(manual=True)
+        past_slot = Slot.objects.create(channel=self.channel, day=today - timedelta(days=1))
+        extra_date = today + timedelta(days=2)
+        self.client.force_login(self.chief)
+        self.client.post("/calendar/add/", {"channel": self.channel.pk, "day": extra_date.isoformat()})
+        self.assertTrue(Slot.objects.get(channel=self.channel, day=extra_date).extra)
+
+        new_day = today + timedelta(days=1)
+        response = self.client.post(reverse("settings_edit", args=["channels", self.channel.pk]), {
+            "name": self.channel.name, "aliases": self.channel.aliases, "alert_days": 7,
+            "order": self.channel.order, "weekdays": [new_day.weekday()],
+        })
+        self.assertRedirects(response, reverse("settings_list", args=["channels"]))
+        self.assertFalse(Slot.objects.filter(pk=old_slot.pk).exists())
+        self.assertTrue(Slot.objects.filter(pk=past_slot.pk).exists())
+        work.refresh_from_db()
+        self.assertEqual(work.slot.day, new_day)
+        self.assertEqual(work.state, Manuscript.State.READY)
+        self.assertEqual(work.editor, self.editor)
+        self.assertTrue(Slot.objects.filter(channel=self.channel, day=extra_date, extra=True).exists())
+        self.assertTrue(all(day.weekday() == new_day.weekday() for day in
+                            Slot.objects.filter(channel=self.channel, day__gte=today, extra=False)
+                            .values_list("day", flat=True)))
 
     def test_reminder_draft_sends_only_on_confirmation_and_only_once(self):
         task = Assignment.objects.get(author=self.author)
@@ -180,8 +339,9 @@ class WorkflowTests(TestCase):
 
     def test_multiword_mail_uses_attachment_channel_and_author_byline(self):
         contributor = Author.objects.create(
-            name="另一作者", pen="Second", pen_aliases="SecondPen", email="other@example.test",
+            name="另一作者", pen="Second", pen_aliases="SecondPen",
         )
+        contributor.emails.create(address="other@example.test", primary=True)
         message = EmailMessage()
         message["From"] = self.author.email
         message["Subject"] = "【论文解析】两篇投稿"
