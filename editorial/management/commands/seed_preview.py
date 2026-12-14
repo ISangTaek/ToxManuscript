@@ -98,7 +98,7 @@ class Command(BaseCommand):
                     sample_mail(people[(ix % 4) if ci < 2 else min(ci - 2, 3)].email,
                                 f"【{channel.name}】{title}", f"sample-{ci}-{ix}", received)
             first_works = Manuscript.objects.filter(channel=channels[0]).order_by("first_received", "pk")
-            first_works.filter(pk__in=[w.pk for w in first_works[:1]]).update(state="ready", editor=editor)
+            first_works.filter(pk__in=[w.pk for w in first_works[:1]]).update(state="working", editor=editor)
             first_read = Manuscript.objects.filter(channel=channels[1]).order_by("first_received", "pk").first()
             first_read.state, first_read.editor = "working", editor
             first_read.save(update_fields=["state", "editor"])
@@ -123,4 +123,3 @@ class Command(BaseCommand):
         if not Account.objects.filter(username="preview-operator").exists():
             Account.objects.create_user("preview-operator", password="WeiduPreview!2026",
                                         first_name="值班管理员", role=Account.Role.ADMIN)
-

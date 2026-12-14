@@ -1,3 +1,4 @@
+from uuid import uuid4
 from datetime import date, datetime, time
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -35,12 +36,23 @@ def transition(request, work, action):
     if action == "handover":
         if not request.user.can_manage:
             raise PermissionDenied
-        if work.state not in (state.WORKING, state.READY):
+        if work.state not in (state.WORKING,):
             raise ValidationError("稿件当前不可交接。")
         editor = get_object_or_404(Account, is_active=True, pk=request.POST.get("editor"))
         audit(request.user, "交接排版", f"{work.editor} → {editor}", work)
         work.editor = editor
         work.save(update_fields=["editor"])
+        return
+    if action == "withdraw":
+        if work.state != state.PUBLISHED or not work.claim_key or str(work.claim_key) != request.POST.get("key"):
+            raise ValidationError("发表记录已变化，请刷新。")
+        if not (request.user.can_manage or work.editor_id == request.user.pk):
+            raise PermissionDenied
+        audit(request.user, "撤回已发表", f"{work.published_at} · {work.editor} · {work.article_url}", work)
+        work.state, work.editor, work.published_at = state.PENDING, None, None
+        work.article_url, work.published_version, work.claim_key = "", None, None
+        work.save()
+        Slot.objects.filter(manuscript=work).update(manual=True)
         return
     if action == "restore":
         if not request.user.can_manage:
@@ -51,13 +63,13 @@ def transition(request, work, action):
         audit(request.user, "撤销发表", f"{work.published_at or '旧文'} {work.article_url} · {reason}", work)
         Slot.objects.filter(manuscript=work).update(manuscript=None, manual=False)
         work.state, work.editor, work.published_at = state.PENDING, None, None
-        work.article_url, work.published_version = "", None
+        work.article_url, work.published_version, work.claim_key = "", None, None
         work.save()
         return
     permitted = {
         "issue": AVAILABLE,
         "metadata": (state.PUBLISHED,),
-        "release": (state.WORKING, state.READY),
+        "release": (state.WORKING,),
         "revise": AVAILABLE + (state.REVIEW,), "publish": AVAILABLE + (state.REVIEW, state.REVISION),
         "approve": (state.REVIEW,),
     }
@@ -94,10 +106,12 @@ def transition(request, work, action):
             if not slot or slot.day > timezone.localdate() or request.POST.get("slot_id") != str(slot.pk):
                 raise ValidationError("发布位已变化或尚未到期，请刷新日历。")
             day = slot.day
+            work.claim_key = uuid4()
+            work.editor = request.user
         if action == "metadata":
             if not request.user.can_manage:
                 raise PermissionDenied
-            if slot and slot.day != day:
+            if slot and slot.day != day and (not work.published_at or timezone.localdate(work.published_at) != day):
                 raise ValidationError("本期发表日期由发布位决定，请保留原日期。")
             audit(request.user, "修改发表信息", f"{work.published_at} → {day} · {work.article_url} → {url}", work)
         work.article_url = url
@@ -110,6 +124,8 @@ def transition(request, work, action):
         elif action == "metadata":
             work.save()
             return
+    if action != "issue":
+        work.claim_key = None
     work.save()
     audit(request.user, {"release": "退回待排版", "approve": "确认存稿",
                         "revise": "退回大修", "publish": "确认已发表", "issue": "确认本期已发表"}[action],
@@ -118,6 +134,6 @@ def transition(request, work, action):
 
 def can_claim_download(user, work):
     return work.state == Manuscript.State.PENDING or (
-        work.state in (Manuscript.State.WORKING, Manuscript.State.READY)
+        work.state in (Manuscript.State.WORKING,)
         and (work.editor_id == user.pk or user.can_manage)
     )

@@ -203,7 +203,6 @@ class Manuscript(models.Model):
         PENDING = "pending", "待排版"
         WORKING = "working", "排版中"
         REVISION = "revision", "待大修"
-        READY = "ready", "已排版"
         PUBLISHED = "published", "已发表"
         REVIEW = "review", "待盘点"
 
@@ -217,6 +216,7 @@ class Manuscript(models.Model):
     first_received = models.DateTimeField()
     queue_time = models.DateTimeField()
     revision_note = models.TextField(blank=True)
+    claim_key = models.UUIDField(null=True, editable=False)
     published_at = models.DateTimeField(null=True, blank=True)
     article_url = models.URLField(blank=True)
     published_version = models.ForeignKey("Version", null=True, blank=True, related_name="+", on_delete=models.PROTECT)
@@ -226,7 +226,7 @@ class Manuscript(models.Model):
 
     @property
     def state_tone(self):
-        return {"ready": "blue", "published": "blue", "revision": "red", "working": "amber",
+        return {"published": "blue", "revision": "red", "working": "amber",
                 "pending": "amber", "review": "ink"}[self.state]
 
     @property

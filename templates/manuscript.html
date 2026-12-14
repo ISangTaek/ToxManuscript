@@ -10,7 +10,6 @@
 </div><aside class="stack">
 <section class="panel"><div class="panel-head"><h2>编务操作</h2></div><div class="card-body stack">
 <dl class="metadata"><dt>作者</dt><dd>{{ work.author.name }}</dd><dt>笔名</dt><dd>{{ work.author.pen }}</dd><dt>主邮箱</dt><dd>{{ work.author.email }}</dd><dt>负责编辑</dt><dd>{{ work.editor.label|default:"未认领" }}</dd>
-{% if work.state == 'ready' %}<dt>排版记录</dt><dd>已排版并保存到公众号（认领时自动标记）</dd>{% endif %}
 {% if work.state == 'published' %}
 <dt>实际发表</dt><dd>{{ work.published_at|date:"Y-m-d"|default:"未填写" }}{% if work.article_url %} · <a href="{{ work.article_url }}" rel="noreferrer">打开推文</a>{% endif %}</dd>
 {% else %}
@@ -23,9 +22,9 @@
 <label>实际发表日<input type="date" name="published_day" value="{{ work.published_at|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" {% if work.slot %}readonly{% endif %}></label>
 <label>文章链接<input name="article_url" type="url" value="{{ work.article_url }}"></label>
 <button class="button" name="action" value="metadata">保存发表信息</button></form></details>
-<details><summary>撤销误归档</summary><form method="post" class="fields section-gap">{% csrf_token %}
+{% if not work.claim_key %}<details><summary>撤销误归档</summary><form method="post" class="fields section-gap">{% csrf_token %}
 <p>恢复为未认领的待排版稿，按收件时间重排本栏目。</p>
-<label>恢复原因<input required name="reason"></label><button class="button danger" name="action" value="restore">确认恢复</button></form></details>
+<label>恢复原因<input required name="reason"></label><button class="button danger" name="action" value="restore">确认恢复</button></form></details>{% endif %}
 {% endif %}
 {% if work.state == 'review' %}
 <form method="post" class="toolbar">
@@ -33,12 +32,12 @@
   <button class="button primary" name="action" value="approve">确认为可用存稿</button>
 </form>
 {% endif %}
-{% if user.can_manage and work.state == 'ready' or user.can_manage and work.state == 'working' %}
+{% if user.can_manage and work.state == 'working' %}
 <details><summary>交接排版</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>接手编辑<select name="editor" required>{% for account in editors %}{% if account.pk != work.editor_id %}<option value="{{ account.pk }}">{{ account.label }}</option>{% endif %}{% endfor %}</select></label><button name="action" value="handover" class="button">确认交接</button></form></details>
 {% endif %}
 {% include "parts/claim.html" %}
-{% if work.state == 'working' or work.state == 'ready' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
-{% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' or work.state == 'review' %}
+{% if work.state == 'working' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
+{% if work.state == 'pending' or work.state == 'working' or work.state == 'review' %}
 <details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
 {% if work.state != 'published' %}
 <form method="post" class="fields">{% csrf_token %}

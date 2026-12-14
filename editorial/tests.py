@@ -189,11 +189,19 @@ class WorkflowTests(TestCase):
             self.assertIn("word/document.xml", file.namelist())
         response.close()
         first.refresh_from_db()
-        self.assertEqual(first.state, Manuscript.State.READY)
+        self.assertEqual(first.state, Manuscript.State.PENDING)
+        proof = {"action": "complete_download", "receipt": response["X-Claim"], "digest": att.digest}
+        self.assertEqual(self.client.post(path, {**proof, "digest": "bad"}).status_code, 409)
+        self.assertEqual(self.client.post(path, proof).status_code, 200)
+        first.refresh_from_db()
+        self.assertEqual(first.state, Manuscript.State.PUBLISHED)
+        self.assertEqual(timezone.localdate(first.published_at), timezone.localdate())
+        self.assertEqual(first.current, first.published_version)
         self.assertEqual(first.editor, self.editor)
         self.assertTrue(Audit.objects.filter(manuscript=first, actor=self.editor, action="下载稿件 Word").exists())
-        self.assertContains(self.client.get(path), "已排版并保存到公众号")
-        self.assertRedirects(self.client.post(path, {"action": "release"}), path)
+        self.assertContains(self.client.get(path), "撤回已发表")
+        self.assertRedirects(self.client.post(path, {"action": "withdraw", "key": str(first.claim_key)}), path)
+        self.assertEqual(self.client.post(path, proof).status_code, 409)
         first.refresh_from_db()
         self.assertEqual(first.state, Manuscript.State.PENDING)
         self.assertIsNone(first.editor)
@@ -216,11 +224,11 @@ class WorkflowTests(TestCase):
         self.assertGreater(first.slot.day, second.slot.day)
         self.assertTrue(Audit.objects.filter(manuscript=first, actor=self.editor, action="登记返修").exists())
 
-    def test_schedule_preview_keeps_ready_editor_when_shifting(self):
+    def test_schedule_preview_keeps_working_editor_when_shifting(self):
         first, _ = self.sample("今日稿", 0)
         second, _ = self.sample("急稿", 1)
         path = reverse("manuscript", args=[first.pk])
-        self.client.post(path, {"action": "claim"}).close()
+        Manuscript.objects.filter(pk=first.pk).update(state="working", editor=self.editor)
         plan = {"version": System.current().calendar_version, "work": second.pk, "target": first.slot.pk}
         original_day = first.slot.day
         self.assertContains(self.client.get("/calendar/"), "今日稿")
@@ -230,11 +238,40 @@ class WorkflowTests(TestCase):
         self.assertEqual(Slot.objects.get(manuscript=first).day, original_day)
         self.assertEqual(self.client.post("/calendar/move/", {**plan, "commit": "1"}).status_code, 200)
         first.refresh_from_db()
-        self.assertEqual(first.state, "ready")
+        self.assertEqual(first.state, "working")
         self.assertEqual(first.editor, self.editor)
         self.assertGreater(first.slot.day, original_day)
         self.assertEqual(Slot.objects.get(manuscript=second).day, original_day)
         self.assertEqual(self.client.post("/calendar/move/", {**plan, "commit": "1"}).status_code, 409)
+
+    def test_first_verified_download_wins_and_withdraw_keeps_slot(self):
+        work, _ = self.sample("并行认领")
+        slot_id = work.slot.pk
+        path = reverse("manuscript", args=[work.pk])
+        other = Account.objects.create_user("second-editor", role="editor")
+        def request_word(user):
+            self.client.force_login(user)
+            response = self.client.post(path, {"action":"claim"})
+            response.close()
+            return dict(action="complete_download", receipt=response["X-Claim"], digest=work.current.attachment.digest)
+        first = request_word(self.editor)
+        second = request_word(other)
+        self.assertEqual(self.client.post(path, first).status_code, 409)
+        self.assertEqual(self.client.post(path, second).status_code, 200)
+        self.client.force_login(self.editor)
+        self.assertEqual(self.client.post(path, first).status_code, 409)
+        work.refresh_from_db()
+        self.assertEqual(work.editor, other)
+        undo = dict(action="withdraw", key=str(work.claim_key), origin="/today/")
+        self.assertEqual(self.client.post(path, undo).status_code, 403)
+        self.client.force_login(other)
+        self.assertContains(self.client.get("/today/"), "撤回已发表")
+        self.assertRedirects(self.client.post(path, undo), "/today/")
+        self.assertEqual(self.client.post(path, second).status_code, 409)
+        work.refresh_from_db()
+        self.assertEqual(work.slot.pk, slot_id)
+        self.assertIsNone(work.published_at)
+        self.assertIsNone(work.editor)
 
     def test_claim_does_not_change_status_if_word_is_missing(self):
         work, incoming = self.sample("缺失的 Word")
@@ -298,7 +335,7 @@ class WorkflowTests(TestCase):
     def test_saving_frequency_rebuilds_calendar_even_for_occupied_slots(self):
         today = timezone.localdate()
         work, _ = self.sample("等待改期的稿件")
-        work.state = Manuscript.State.READY
+        work.state = Manuscript.State.WORKING
         work.editor = self.editor
         work.save(update_fields=["state", "editor"])
         old_slot = work.slot
@@ -320,7 +357,7 @@ class WorkflowTests(TestCase):
         self.assertTrue(Slot.objects.filter(pk=past_slot.pk).exists())
         work.refresh_from_db()
         self.assertEqual(work.slot.day, new_day)
-        self.assertEqual(work.state, Manuscript.State.READY)
+        self.assertEqual(work.state, Manuscript.State.WORKING)
         self.assertEqual(work.editor, self.editor)
         self.assertTrue(Slot.objects.filter(channel=self.channel, day=extra_date, extra=True).exists())
         self.assertTrue(all(day.weekday() == new_day.weekday() for day in

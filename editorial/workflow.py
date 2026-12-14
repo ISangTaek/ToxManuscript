@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from .models import Assignment, Audit, Campaign, Channel, Manuscript, Round, Slot, System, Version
 
-AVAILABLE = (Manuscript.State.PENDING, Manuscript.State.WORKING, Manuscript.State.READY)
+AVAILABLE = (Manuscript.State.PENDING, Manuscript.State.WORKING)
 
 
 def audit(actor, action, detail="", manuscript=None):
@@ -240,7 +240,6 @@ def stock_rows(today):
         scheduled=Count("id", filter=Q(slot__day__gte=today)),
         free=Count("id", filter=Q(slot__isnull=True)),
         expired=Count("id", filter=Q(slot__day__lt=today)),
-        ready=Count("id", filter=Q(state="ready") & (Q(slot__day__gte=today) | Q(slot__isnull=True))),
         unready=Count("id", filter=Q(slot__day=today, state__in=AVAILABLE[:2])),
     ).order_by()
     counts = {r["channel_id"]: r for r in grouped}
@@ -251,7 +250,7 @@ def stock_rows(today):
     ).values("channel_id").annotate(n=Count("id"), filled=Count("manuscript")).order_by()}
     result = []
     for channel in Channel.objects.all():
-        values = counts.get(channel.pk, dict(scheduled=0, free=0, expired=0, ready=0, unready=0))
+        values = counts.get(channel.pk, dict(scheduled=0, free=0, expired=0, unready=0))
         day = vacancies.get(channel.pk)
         result.append(dict(values, coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
                            opening={"day": day} if day else None,

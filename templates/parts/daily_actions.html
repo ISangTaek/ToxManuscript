@@ -1,4 +1,4 @@
-{% if work and work.state != 'published' %}
+{% if work %}
 <div class="daily-actions">
 {% include "parts/claim.html" with can_download=slot.allow_claim %}
 {% include "parts/issue.html" %}

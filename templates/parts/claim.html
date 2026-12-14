@@ -1,11 +1,21 @@
-{% if can_download %}
+{% if work.state == "published" and work.claim_key %}
+<div class="claim-block">
+<form class="toolbar" method="post" action="{% url 'manuscript' work.pk %}">{% csrf_token %}
+<button disabled type="button" class="button published-lock">已发表</button>
+{% if user.can_manage or user.pk == work.editor_id %}
+<input type="hidden" name="origin" value="{{ request.path }}">
+<input type="hidden" name="key" value="{{ work.claim_key }}">
+<button class="button" name="action" value="withdraw">撤回已发表</button>
+{% endif %}</form>
+<small class="muted">{{ work.published_at|date:"Y-m-d" }} · {{ work.editor.label }}</small></div>
+{% elif can_download %}
 <form method="post" action="{% url 'manuscript' work.pk %}" class="claim-block" data-claim-form>
   {% csrf_token %}
   <input type="hidden" name="action" value="claim">
-  <div><button class="button primary" type="submit" aria-describedby="claim-help-{{ work.pk }}">{% if work.state == "ready" %}认领排版 · 重新下载{% else %}认领排版{% endif %}</button></div>
-  <small id="claim-help-{{ work.pk }}" class="muted">{% if work.state == 'ready' %}重新下载 Word，保留原排版记录。{% else %}下载 Word，自动标记已排版。请另存至公众号。{% endif %}</small>
+  <div><button class="button primary" type="submit" aria-describedby="claim-help-{{ work.pk }}">认领排版</button></div>
+  <small id="claim-help-{{ work.pk }}" class="muted">下载 Word 后自动登记为已发表，记录当天日期和认领编辑。</small>
   <p class="muted" role="status" data-claim-status hidden></p>
 </form>
-{% elif work.state == "working" or work.state == "ready" %}
+{% elif work.state == "working" %}
 <div class="claim-block"><button class="button" disabled>认领排版</button><small class="muted">已由{{ work.editor.label|default:"其他编辑" }}认领，请联系主编交接。</small></div>
 {% endif %}

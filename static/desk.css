@@ -332,3 +332,6 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 
 .disk-capacity { background:#f4f3ef; padding:9px 11px; border-radius:4px; margin:10px 0; font-size:13px; }
 .disk-capacity small { display:block; font-size:11px; margin-top:4px; }
+
+.daily-actions { max-width:none; grid-template-columns:minmax(0,1fr); row-gap:14px; }
+.claim-block .published-lock:disabled { background:#e8e8e8; color:#585e67; border-color:#ddd; opacity:1; cursor:default; }

@@ -9,6 +9,7 @@ from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.auth.views import LoginView, LogoutView
+from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMessage
 from django.core.paginator import Paginator
@@ -639,14 +640,13 @@ def claim_download(request, pk):
             if not current or not current.attachment.is_word:
                 raise ValidationError("没有可下载的 Word 主稿。")
             response = attachment_download(current.attachment)
-            if work.state != Manuscript.State.READY:
-                work.editor = request.user if work.state == Manuscript.State.PENDING else work.editor or request.user
-                work.state = Manuscript.State.READY
-                work.save(update_fields=["editor", "state"])
-                system.calendar_version += 1
-                system.save(update_fields=["calendar_version"])
-                audit(request.user, "认领排版并标记已排版", manuscript=work)
-            audit(request.user, "下载稿件 Word", f"第 {current.number} 版 · {current.attachment.name}", work)
+            if not work.claim_key:
+                work.claim_key = uuid4()
+                work.save(update_fields=["claim_key"])
+            response["X-Claim"] = signing.dumps(
+                [request.user.pk, work.pk, current.pk, str(work.claim_key)], salt="claim")
+            response["Cache-Control"] = "private, no-store"
+            audit(request.user, "发起下载", current.attachment.name, work)
     except FileNotFoundError:
         error = "Word 文件缺失，请核对收件附件后重试。"
     except ValidationError as exc:
@@ -663,10 +663,43 @@ def claim_download(request, pk):
     return response
 
 
+@transaction.atomic
+def complete_download(request, pk):
+    system = desk_lock()
+    work = get_object_or_404(Manuscript, pk=pk)
+    current = work.current
+    try:
+        receipt = signing.loads(request.POST.get("receipt", ""), salt="claim", max_age=1800)
+    except signing.BadSignature:
+        receipt = None
+    if (not current or not work.claim_key or not can_claim_download(request.user, work)
+            or receipt != [request.user.pk, work.pk, current.pk, str(work.claim_key)]):
+        return JsonResponse({"error": "认领已失效或稿件已被处理，请刷新核对。"}, status=409)
+    attachment = current.attachment
+    if not attachment.digest or request.POST.get("digest") != attachment.digest:
+        return JsonResponse({"error": "Word 校验失败，未登记发表。"}, status=409)
+    work.state = Manuscript.State.PUBLISHED
+    work.editor = request.user
+    work.published_at = timezone.now()
+    work.published_version = current
+    work.claim_key = uuid4()
+    work.save()
+    Slot.objects.filter(manuscript=work, day__gt=timezone.localdate()).update(manuscript=None, manual=False)
+    system.calendar_version += 1
+    system.save(update_fields=["calendar_version"])
+    refresh_channel(work.channel, system)
+    audit(request.user, "下载稿件 Word", f"第 {current.number} 版 · {attachment.name}", work)
+    audit(request.user, "认领排版", manuscript=work)
+    audit(request.user, "确认本期已发表", "下载完成后自动登记", work)
+    return JsonResponse({"ok": True})
+
+
 @access()
 def manuscript(request, pk):
     if request.method == "POST":
         action = request.POST.get("action")
+        if action == "complete_download":
+            return complete_download(request, pk)
         if action == "claim":
             return claim_download(request, pk)
         try:
@@ -680,6 +713,8 @@ def manuscript(request, pk):
         except ValidationError as exc:
             messages.error(request, exc.messages[0])
         else:
+            if action in ("withdraw", "issue") and request.POST.get("origin") in ("/", "/today/"):
+                return redirect(request.POST["origin"])
             if action in ("publish", "issue"):
                 messages.success(request, "稿件已移入「已发表」。")
                 return redirect("published_manuscripts")

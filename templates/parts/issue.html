@@ -1,13 +1,14 @@
-{% if work.state == 'pending' or work.state == 'working' or work.state == 'ready' %}
+{% if work.state == 'pending' or work.state == 'working' %}
 <div class="issue-block">
 {% if slot and slot.day <= today %}
 <details><summary class="button publish" aria-describedby="issue-help-{{ work.pk }}">确认已发表</summary>
 <form class="fields section-gap" method="post" action="{% url 'manuscript' work.pk %}">{% csrf_token %}
+<input type="hidden" name="origin" value="{{ request.path }}">
 <input type="hidden" name="slot_id" value="{{ slot.pk }}">
 <p>{% if slot.day < today %}<strong class="accent">往期补确认 · </strong>{% endif %}{{ work.channel.name }} · 确认《{{ work.title }}》已于 {{ slot.day|date:"Y-m-d" }} 发表？该发布位将保留，后稿不提前。</p>
 <label>文章链接（可选）<input name="article_url" type="url" maxlength="200"></label>
 <button class="button publish" name="action" value="issue">确认并保留发布位</button></form></details>
-<small class="muted" id="issue-help-{{ work.pk }}">推送后确认，收入已发表并保留发布位。</small>
+<small class="muted" id="issue-help-{{ work.pk }}">仅用于已自行取得 Word 并在公众号发表的稿件。正常认领无需点击。</small>
 {% else %}
 <button class="button" disabled>确认已发表</button><small class="muted">{% if slot %}发布日 {{ slot.day|date:"Y-m-d" }} 起可确认。{% else %}请先安排发布日期。{% endif %}</small>
 {% endif %}

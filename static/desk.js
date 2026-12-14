@@ -25,10 +25,22 @@ for (const claimForm of document.querySelectorAll("[data-claim-form]")) {
       const link = document.createElement("a");
       link.download = encodedName ? decodeURIComponent(encodedName[1])
         : quotedName ? quotedName[1].replace(/\\(.)/g, "$1") : "稿件.docx";
-      link.href = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (!crypto.subtle) throw new Error("请通过受信任的 HTTPS 连接下载并登记发表。");
+      const bytes = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+      const proof = new FormData(claimForm);
+      proof.set("action", "complete_download");
+      proof.set("receipt", response.headers.get("X-Claim") || "");
+      proof.set("digest", Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join(""));
+      link.href = URL.createObjectURL(blob);
       document.body.append(link);
       link.click();
       link.remove();
+      status.textContent = "正在核对文件并登记发表……";
+      const done = await fetch(claimForm.getAttribute("action"), {method:"POST", body:proof, headers:{"Accept":"application/json"}});
+      if (!done.headers.get("Content-Type")?.includes("application/json")) throw new Error("登记响应异常，请刷新核对发表状态。");
+      const result = await done.json();
+      if (!result.ok) throw new Error(result.error || "请刷新核对发表状态。");
       window.location.reload();
     } catch (error) {
       status.textContent = error.message || "下载失败，请重试。";
