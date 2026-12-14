@@ -265,7 +265,11 @@ dialog::backdrop { background: #16243c8a; }
 .excerpt { padding-block:12px; line-height:1.85 }
 .excerpt p { margin:10px 0 }
 .excerpt[open] { max-height:335px; overflow:auto }
-.issue { margin-top:8px }
+.issue-footer { padding: 16px 20px; border-top: 1px solid var(--line); }
+.issue-footer summary.button { display:flex; width:100%; min-height:44px; font-size:15px; letter-spacing:.08em; }
+.issue-footer summary::-webkit-details-marker { display:none; }
+.issue-footer form + form { padding-top:16px; border-top:1px solid var(--line); }
+.issue-footer p { overflow-wrap:anywhere; }
 .matrix td, .matrix th { min-width:110px; vertical-align:top }
 .matrix td:first-child,.matrix th:first-child { position:sticky; left:0; background:var(--surface); z-index:1 }
 .matrix summary { white-space:nowrap }

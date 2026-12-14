@@ -17,7 +17,7 @@
 <dt>推荐日期</dt><dd>{% if work.slot %}<a href="{% url 'calendar' %}?date={{ work.slot.day|date:'Y-m-d' }}">{{ work.slot.day|date:"Y-m-d" }}</a>{% else %}未排期{% endif %}</dd>
 {% endif %}
 </dl>
-{% include "parts/issue.html" %}
+
 {% if work.state == "published" and user.can_manage %}
 <details><summary>补录发表信息</summary><form class="fields section-gap" method="post">{% csrf_token %}
 <label>实际发表日<input type="date" name="published_day" value="{{ work.published_at|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" {% if work.slot %}readonly{% endif %}></label>
