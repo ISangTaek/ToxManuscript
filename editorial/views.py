@@ -915,7 +915,7 @@ def reminder_batch(request, batch):
     return screen(request, "reminders.html", "催稿邮件", "progress", entries=entries.select_related("author"))
 
 
-@access("chief")
+@access()
 def matrix(request):
     return reporting.matrix(request, screen)
 
@@ -925,14 +925,14 @@ def workload(request):
     return reporting.workload(request, screen)
 
 
-@access("chief")
+@access()
 def campaigns(request):
     return screen(request, "campaigns.html", "征稿周期", "campaigns",
                   campaigns=Campaign.objects.select_related("channel", "group").prefetch_related("rounds")
                     .order_by("-active", "channel__order", "-start"))
 
 
-@access("chief")
+@access()
 def campaign_form(request, pk=None):
     campaign = get_object_or_404(Campaign, pk=pk) if pk else None
     form = forms.CampaignForm(request.POST or None, instance=campaign,
@@ -963,7 +963,7 @@ def campaign_form(request, pk=None):
                   cancel=reverse("campaigns"), preview=True, summary=summary)
 
 
-@access("chief")
+@access()
 def campaign_detail(request, pk):
     campaign = get_object_or_404(Campaign.objects.select_related("channel"), pk=pk)
     if request.method == "POST":
@@ -1001,7 +1001,7 @@ def config_kind(kind, user):
     return CONFIG[kind]
 
 
-@access("chief")
+@access()
 def settings_list(request, kind):
     model, _, title, singular = config_kind(kind, request.user)
     if kind == "accounts":
@@ -1020,7 +1020,7 @@ def settings_list(request, kind):
 
 
 @sensitive_post_parameters("password")
-@access("chief")
+@access()
 def settings_form(request, kind, pk=None):
     model, form_type, _, singular = config_kind(kind, request.user)
     if kind == "accounts":

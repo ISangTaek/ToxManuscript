@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block content %}
-<div class="intro"><h1>交稿与催稿</h1>{% if user.can_manage %}<a href="{% url 'matrix' %}">查看作者交稿矩阵 →</a>{% endif %}<p>按作者、栏目和征稿轮次核对交稿情况</p></div>
+<div class="intro"><h1>交稿与催稿</h1><a href="{% url 'matrix' %}">查看作者交稿矩阵 →</a><p>按作者、栏目和征稿轮次核对交稿情况</p></div>
 {% if config.last_error %}<p class="notice error">收件同步异常。{% if config.last_sync %}最近一次成功收件：{{ config.last_sync|date:"m-d H:i" }}。{% endif %}发送催稿前请核对邮箱。</p>{% endif %}
 {% if not online %}<div class="notice">当前按线下通知收稿，系统正常收件、分拣和排期。线上征稿尚未开始，暂不计算欠稿。</div>{% endif %}
 {% if online or scope != 'current' %}<div class="stat-strip triple"><div class="stat"><span>征稿任务</span><strong>{{ total }}</strong><small>项</small></div><div class="stat"><span>已交齐</span><strong>{{ complete }}</strong><small>项</small></div><div class="stat"><span>待交齐 · {{ missing_people }} 人</span><strong class="accent">{{ missing }}</strong><small>项</small></div></div>{% endif %}

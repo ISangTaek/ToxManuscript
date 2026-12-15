@@ -17,14 +17,14 @@
 <a class="{% if active == 'published' %}selected{% endif %}" href="{% url 'published_manuscripts' %}"><i>✓</i>已发表</a>
 <a class="{% if active == 'calendar' %}selected{% endif %}" href="{% url 'calendar' %}"><i>▦</i>发布日历</a>
 <a class="{% if active == 'progress' %}selected{% endif %}" href="{% url 'progress' %}"><i>◷</i>交稿与催稿</a>
-{% if user.can_manage %}<div class="nav-label">内容管理</div>
+<div class="nav-label">内容管理</div>
 <a class="{% if active == 'matrix' %}selected{% endif %}" href="{% url 'matrix' %}"><i>▥</i>作者交稿矩阵</a>
-<a class="{% if active == 'workload' %}selected{% endif %}" href="{% url 'workload' %}"><i>◷</i>编辑工作量</a>
+{% if user.can_manage %}<a class="{% if active == 'workload' %}selected{% endif %}" href="{% url 'workload' %}"><i>◷</i>编辑工作量</a>{% endif %}
 <a class="{% if active == 'campaigns'  %}selected{% endif %}" href="{% url 'campaigns' %}"><i>◎</i>征稿周期</a>
 <a class="{% if active == 'channels' %}selected{% endif %}" href="{% url 'settings_list' 'channels' %}"><i>≡</i>栏目与发布规则</a>
 <a class="{% if active == 'authors' %}selected{% endif %}" href="{% url 'settings_list' 'authors' %}"><i>◉</i>作者档案</a>
 <a class="{% if active == 'groups' %}selected{% endif %}" href="{% url 'settings_list' 'groups' %}"><i>◫</i>供稿分组</a>
-<a class="{% if active == 'audit' %}selected{% endif %}" href="{% url 'audit' %}"><i>↺</i>操作记录</a>{% endif %}
+{% if user.can_manage %}<a class="{% if active == 'audit' %}selected{% endif %}" href="{% url 'audit' %}"><i>↺</i>操作记录</a>{% endif %}
 {% if user.is_admin %}<div class="nav-label">系统设置</div>
 <a class="{% if active == 'accounts' %}selected{% endif %}" href="{% url 'settings_list' 'accounts' %}"><i>♙</i>账号与角色</a>
 <a class="{% if active == 'mail' %}selected{% endif %}" href="{% url 'mail' %}"><i>⚙</i>163 邮箱配置</a>{% endif %}

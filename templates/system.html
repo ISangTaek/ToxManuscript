@@ -20,7 +20,7 @@
 </section>
 <section class="panel"><div class="panel-head"><h2>未来七天缺口</h2><a href="{% url 'calendar' %}">发布日历 →</a></div>
 {% for slot in gaps %}<a class="compact-work" href="{% url 'calendar' %}?date={{ slot.day|date:'Y-m-d' }}"><strong>{{ slot.day|date:"m 月 d 日" }} · {{ slot.channel.name }}</strong><span class="pill red">缺稿</span></a>{% empty %}<p class="card-body muted">未来七天的发布位均已安排。</p>{% endfor %}</section>
-<section class="panel"><div class="panel-head"><h2>{% if online %}线上征稿{% else %}线下通知收稿{% endif %}</h2>{% if user.can_manage %}<a href="{% url 'matrix' %}">交稿矩阵 →</a>{% endif %}</div>
+<section class="panel"><div class="panel-head"><h2>{% if online %}线上征稿{% else %}线下通知收稿{% endif %}</h2><a href="{% url 'matrix' %}">交稿矩阵 →</a></div>
 <p class="card-body">{% if online %}<a href="{% url 'progress' %}?missing=1">查看待交任务{% if user.can_manage %} · {{ missing }} 项{% endif %}</a>{% else %}线上征稿尚未开始。来稿正常登记和排期，暂不计算欠稿。{% endif %}{% if user.can_manage %}　<a href="{% url 'supply_dashboard' %}">供稿总览 →</a>{% endif %}</p></section>
 {% if user.is_admin %}<section class="panel"><div class="panel-head"><h2>近期操作</h2><a href="{% url 'audit' %}">完整记录 →</a></div>
 {% for entry in history %}<p class="compact-work"><span>{{ entry.actor.label|default:"系统" }} · {{ entry.action }}</span><small>{{ entry.at|date:"m-d H:i" }}</small></p>{% endfor %}</section>{% endif %}

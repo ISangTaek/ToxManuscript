@@ -95,8 +95,11 @@ class WorkflowTests(TestCase):
     def test_roles_share_system_landing_and_keep_server_side_restrictions(self):
         self.assertContains(self.client.get("/"), "<h1>系统管理</h1>", html=True)
         self.assertContains(self.client.get("/"), "今日编务")
-        self.assertNotContains(self.client.get("/"), "征稿周期")
-        self.assertEqual(self.client.get("/campaigns/").status_code, 403)
+        home = self.client.get("/")
+        for name in ("作者交稿矩阵", "征稿周期", "栏目与发布规则", "作者档案", "供稿分组"):
+            self.assertContains(home, name)
+        for path in ("/workload/", "/audit/", "/mail/", "/settings/accounts/", "/supply/"):
+            self.assertEqual(self.client.get(path).status_code, 403, path)
         self.assertEqual(self.client.post("/settings/accounts/new/").status_code, 403)
         self.client.force_login(self.chief)
         home = self.client.get("/")
@@ -429,8 +432,26 @@ class WorkflowTests(TestCase):
         self.assertEqual(System.current().last_uid,42)
         self.assertEqual(MailIssue.objects.get().uid,41)
 
+    def test_editor_content_settings_and_campaign_permissions(self):
+        for kind, data in (
+            ("authors", dict(name="新作者", pen="新笔名", email="new@example.test", active="on")),
+            ("groups", dict(name="供稿组", authors=[self.author.pk])),
+            ("channels", dict(name="新栏目", weekdays=[1], alert_days=7, order=9)),
+        ):
+            path = f"/settings/{kind}/"
+            self.assertEqual(self.client.get(path).status_code, 200)
+            self.assertRedirects(self.client.post(path + "new/", data), path)
+        self.assertEqual(self.client.get("/campaigns/").status_code, 200)
+        self.assertEqual(self.client.get("/campaigns/new/").status_code, 200)
+        detail = reverse("campaign_detail", args=[self.campaign.pk])
+        self.assertEqual(self.client.get(detail + "edit/").status_code, 200)
+        task = Assignment.objects.get(author=self.author)
+        self.assertRedirects(self.client.post(detail, dict(assignment=task.pk, due=task.due, quota=3)), detail)
+        task.refresh_from_db()
+        self.assertEqual(task.quota, 3)
+
     def test_monthly_rotation_and_reporting(self):
-        self.assertEqual(self.client.get("/matrix/").status_code,403)
+        self.assertIn("text/csv", self.client.get("/matrix/?export=1")["Content-Type"])
         self.client.force_login(self.chief)
         from .workflow import rotation
         extra = Author.objects.create(name="二号", pen="二号笔")
