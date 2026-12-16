@@ -3,7 +3,11 @@
 <div class="workspace-grid detail-grid"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>稿件版本</h2>{% include "parts/status.html" %}</div><div class="card-body">
 {% for version in work.versions.all %}<div class="file-row"><span><strong>第 {{ version.number }} 版</strong>{% if forloop.first %} · 当前稿{% endif %}<small>{{ version.attachment.name }} · {{ version.attachment.incoming.received|date:"m-d H:i" }}</small><a href="{% url 'triage' version.attachment.incoming_id %}">查看原邮件与配图</a></span></div>{% endfor %}
-{% include "parts/excerpt.html" %}
+{% if published_attachment %}<div class="toolbar"><a class="button primary" href="{% url 'published_word' work.pk %}">下载 Word</a></div>{% endif %}
+<details class="excerpt word-preview"><summary>Word 正文预览</summary>
+{% if word_body %}<div class="word-body">{{ word_body }}</div>
+{% else %}<p class="muted">暂无法预览正文，请查看 Word 原件。</p>{% endif %}
+</details>
 {% if work.revision_note %}<p class="notice">修改意见　{{ work.revision_note }}</p>{% endif %}
 </div></section>
 <details class="panel"><summary class="card-body">操作记录 · 展开查看</summary><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作人</th><th>动作</th></tr></thead><tbody>{% for entry in history %}<tr><td>{{ entry.at|date:"m-d H:i" }}</td><td>{{ entry.actor.label|default:"系统" }}</td><td>{{ entry.action }}<small class="multiline">{{ entry.detail }}</small></td></tr>{% empty %}<tr><td colspan="3">暂无记录</td></tr>{% endfor %}</tbody></table></div></details>

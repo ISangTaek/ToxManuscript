@@ -16,7 +16,7 @@ from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, F, Q, Value, When
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -27,6 +27,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from . import forms, reporting
 from .publishing import can_claim_download, date_value, transition
 from .classification import word_labels, REMAINDER_DISMISSED, SubmissionMatcher, inventory_pending
+from .word_preview import PACKAGE_ERRORS, preview_body, preview_image
 from .cloud_attachments import provider_links, store_word, WORD_LIMIT
 from .mailbox import encrypt_token, environment_token, mail_token, mailbox_configured, sample_mail, test_imap
 from .models import (
@@ -485,6 +486,46 @@ def attachment_download(attachment):
                         content_type="application/octet-stream")
 
 
+def displayed_version(work):
+    if work.state == Manuscript.State.PUBLISHED and work.published_version_id:
+        return work.published_version
+    return work.current
+
+
+@access()
+@require_http_methods(["GET"])
+def published_word(request, pk):
+    work = get_object_or_404(Manuscript.objects.select_related("published_version__attachment"),
+                             pk=pk, state=Manuscript.State.PUBLISHED)
+    version = displayed_version(work)
+    if not version or not version.attachment.is_word:
+        raise Http404
+    try:
+        response = attachment_download(version.attachment)
+    except FileNotFoundError as exc:
+        raise Http404 from exc
+    response["Cache-Control"] = "private, no-store"
+    audit(request.user, "下载稿件 Word", f"已发表 · 第 {version.number} 版 · {version.attachment.name}", work)
+    return response
+
+
+@access()
+@require_http_methods(["GET"])
+def manuscript_image(request, pk, relation):
+    work = get_object_or_404(Manuscript.objects.select_related("published_version__attachment"), pk=pk)
+    version = displayed_version(work)
+    if not version or not version.attachment.name.lower().endswith(".docx"):
+        raise Http404
+    try:
+        data, content_type = preview_image(version.attachment, relation)
+    except PACKAGE_ERRORS as exc:
+        raise Http404 from exc
+    response = HttpResponse(data, content_type=content_type)
+    response["Cache-Control"] = "private, max-age=60"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @access()
 def manuscripts(request):
     query = request.GET.get("q", "").strip()[:100]
@@ -723,10 +764,14 @@ def manuscript(request, pk):
                 return redirect("published_manuscripts")
             messages.success(request, "稿件状态已保存。")
         return redirect("manuscript", pk=pk)
-    work = get_object_or_404(works().prefetch_related("versions__attachment__incoming"), pk=pk)
+    work = get_object_or_404(works().select_related("published_version__attachment")
+                             .prefetch_related("versions__attachment__incoming"), pk=pk)
     active = "published" if work.state == Manuscript.State.PUBLISHED else "manuscripts"
+    version = displayed_version(work)
     return screen(request, "manuscript.html", work.title, active, work=work,
-        excerpt=word_labels(work.current.attachment)[0] if work.current else [],
+        word_body=preview_body(version.attachment, work.pk) if version else "",
+        published_attachment=version.attachment if version and version.attachment.is_word
+                             and work.state == Manuscript.State.PUBLISHED else None,
         can_download=can_claim_download(request.user, work),
         editors=Account.objects.filter(is_active=True) if request.user.can_manage else [],
         history=work.audit_set.select_related("actor")[:40],

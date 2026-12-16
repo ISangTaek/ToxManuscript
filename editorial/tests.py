@@ -450,6 +450,42 @@ class WorkflowTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.quota, 3)
 
+    def test_full_word_preview_and_published_download(self):
+        work, _ = self.sample("全文样稿")
+        attachment = work.current.attachment
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            paragraphs = "".join(f"<p><r><t>段落 {n}</t></r></p>" for n in range(12))
+            archive.writestr("word/document.xml", "<document><body>" + paragraphs
+                             + "<p><r><t>" + "长" * 850 + "段尾&lt;script&gt;</t></r></p>"
+                             + "<tbl><tr><tc><p><r><t>表格正文</t></r></p></tc></tr></tbl>"
+                             + '<p><drawing><blip xmlns:r="urn:relationships" r:embed="rId1"/></drawing></p>'
+                             + "</body></document>")
+            archive.writestr("word/_rels/document.xml.rels", '<Relationships><Relationship '
+                             'Id="rId1" Type="urn:test/image" Target="media/test.png"/></Relationships>')
+            archive.writestr("word/media/test.png", b"\x89PNG\r\n\x1a\n")
+        attachment.file.save("全文样稿.docx", SimpleUploadedFile("全文样稿.docx", buffer.getvalue()))
+        detail = reverse("manuscript", args=[work.pk])
+        download = reverse("published_word", args=[work.pk])
+        image = reverse("manuscript_image", args=[work.pk, "rId1"])
+        page = self.client.get(detail)
+        for content in ("段落 11", "长" * 850 + "段尾&lt;script&gt;", "表格正文", image):
+            self.assertContains(page, content)
+        self.assertEqual(self.client.get(image)["Content-Type"], "image/png")
+        self.assertEqual(self.client.get(download).status_code, 404)
+        work.state = Manuscript.State.PUBLISHED
+        work.published_version = work.current
+        work.save(update_fields=["state", "published_version"])
+        self.assertContains(self.client.get(detail), download)
+        response = self.client.get(download)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b"".join(response.streaming_content), buffer.getvalue())
+        response.close()
+        self.assertTrue(Audit.objects.filter(actor=self.editor, manuscript=work, action="下载稿件 Word").exists())
+        self.client.logout()
+        self.assertEqual(self.client.get(download).status_code, 302)
+        self.assertEqual(self.client.get(image).status_code, 302)
+
     def test_monthly_rotation_and_reporting(self):
         self.assertIn("text/csv", self.client.get("/matrix/?export=1")["Content-Type"])
         self.client.force_login(self.chief)

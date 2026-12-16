@@ -265,6 +265,10 @@ dialog::backdrop { background: #16243c8a; }
 .excerpt { padding-block:12px; line-height:1.85 }
 .excerpt p { margin:10px 0 }
 .excerpt[open] { max-height:335px; overflow:auto }
+.word-preview[open] { max-height:none; overflow:visible; }
+.word-body { white-space:pre-wrap; overflow-wrap:anywhere; }
+.word-body img { display:block; max-width:100%; height:auto; margin:12px auto; }
+.word-body td p { margin:0; }
 .matrix td, .matrix th { min-width:110px; vertical-align:top }
 .matrix td:first-child,.matrix th:first-child { position:sticky; left:0; background:var(--surface); z-index:1 }
 .matrix summary { white-space:nowrap }
