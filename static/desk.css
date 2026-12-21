@@ -366,3 +366,19 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 #schedule-dialog small { display:block; color:var(--muted); }
 .impact { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; padding:10px 12px; background:#f6f3ed; font-size:13px; }
 .impact dd { margin:0; text-align:right; }
+
+.cal-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; }
+.received-time { color:var(--muted); font-size:11px; padding:0; }
+.calendar-card .mini-tools { gap:4px; margin-top:8px; }
+.calendar-card .mini-tools button { font-size:12px; padding:3px 4px; }
+.calendar-card.temporary { border-color:#c1b5d8; background:#fdfbff; }
+.cal-temp { font-size:11px; margin-top:5px; color:#735891; }
+.calendar-card.quiet-slot { background:#f5f3ef; border-style:dashed; }
+.quiet-slot > strong { display:block; margin:12px 0 6px; font-size:12px; color:#645d75; }
+.cal-actions { flex-wrap:wrap; }
+.manual-pin { color:#665280; background:#eee9f4; border:0; padding:3px 4px; font-size:11px; cursor:pointer; border-radius:3px; }
+.add-temporary { width:100%; border:1px dashed #bfb5a6; color:#586781; border-radius:4px; padding:9px 3px; background:transparent; font-size:12px; cursor:pointer; }
+.add-temporary:hover { border-color:var(--blue); background:#eef3fb; }
+[data-schedule] .intro-row, [data-schedule] .toolbar { flex-wrap:wrap; }
+@media(max-width:1100px) { .calendar-card .mini-tools button { font-size:11px; padding:4px 2px; } }
+@media(max-width:760px) { .calendar-card .mini-tools button { font-size:13px; padding:7px 12px; } }

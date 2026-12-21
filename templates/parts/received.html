@@ -1,0 +1,1 @@
+<time class="received-time" tabindex="0" title="{% if work.first_received != work.queue_time %}首次收稿 {{ work.first_received|date:'Y-m-d H:i:s' }}，本版返修{% endif %}收件时间 {{ work.queue_time|date:'Y-m-d H:i:s' }}，用于自动排期（北京时间）">◷ {{ work.queue_time|date:"m-d H:i" }}</time>

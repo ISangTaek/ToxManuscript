@@ -165,7 +165,7 @@ def home(request):
         online=tasks.exists(), missing=tasks.filter(submitted__lt=F("quota")).count() if request.user.can_manage else 0,
         issues=MailIssue.objects.filter(state__in=["open","retry"]).count() +
                Incoming.objects.exclude(cloud_error="").exclude(state="ignored").count(),
-        gaps=slot_items().filter(day__gte=today,day__lt=today+timedelta(days=7),manuscript__isnull=True),
+        gaps=slot_items().filter(day__gte=today,day__lt=today+timedelta(days=7),manuscript__isnull=True, temporary=False, vacancy=""),
         delayed=bool(pulse and timezone.now()-pulse > timedelta(minutes=10)),
         stale=bool(config.enabled and config.last_sync and timezone.now()-config.last_sync >
                    timedelta(minutes=config.mail_interval_minutes+5)))
@@ -251,7 +251,8 @@ def supply_dashboard(request):
 
 
 def daily_slots(user, today):
-    slots = list(slot_items().filter(day=today))
+    slots = list(slot_items().filter(day=today).exclude(vacancy="skip")
+                 .exclude(temporary=True, manuscript__isnull=True))
     for slot in slots:
         if slot.manuscript:
             slot.allow_claim = can_claim_download(user, slot.manuscript)

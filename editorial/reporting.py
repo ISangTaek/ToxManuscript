@@ -2,7 +2,7 @@ import csv
 from collections import defaultdict
 from datetime import date, timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.http import HttpResponse
 from django.utils import timezone
 
@@ -74,7 +74,8 @@ def workload(request, screen):
     categories = [("认领排版", "认领排版并标记已排版"), ("退回大修",), ("确认本期已发表",), ("确认已发表",)]
     events = Audit.objects.filter(at__date__gte=start, at__date__lt=end, actor__isnull=False)
     for event in events.values("actor_id").annotate(**{
-            f"n{i}": Count("manuscript_id", distinct=True, filter=Q(action__in=actions))
+            f"n{i}": Count("manuscript_id", distinct=True, filter=Q(action__in=actions) & (
+                Q(manuscript__state="published", manuscript__editor_id=F("actor_id")) if i in (2, 3) else Q()))
             for i, actions in enumerate(categories)}).order_by():
         if event["actor_id"] in result:
             result[event["actor_id"]][1:] = [event[f"n{i}"] for i in range(len(categories))]

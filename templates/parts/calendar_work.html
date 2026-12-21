@@ -1,0 +1,12 @@
+<a class="calendar-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a>
+<div class="muted">{{ work.author.name }}{% if work.editor %} · {{ work.editor.label }}{% endif %}</div>
+<div class="cal-actions">{% include "parts/status.html" %}
+{% if work.state != 'published' and slot.manual and not slot.temporary and slot.day >= today %}
+<button class="manual-pin" data-op="unlock" data-slot="{{ slot.pk }}" title="解除手动排期">手动排期 ×</button>
+{% endif %}</div>
+{% if work.state != 'published' %}
+<div class="mini-tools">
+<button data-op="move" data-column="{{ work.channel_id }}" data-work="{{ work.pk }}" aria-label="移动 {{ work.title }}">移动</button>
+{% if slot and slot.day >= today %}<button data-op="swap" data-column="{{ work.channel_id }}" data-work="{{ work.pk }}" data-slot="{{ slot.pk }}">替换</button>{% endif %}
+<button data-op="pull" data-work="{{ work.pk }}">撤下</button>
+</div>{% endif %}
