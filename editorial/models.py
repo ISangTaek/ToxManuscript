@@ -204,6 +204,8 @@ class Manuscript(models.Model):
         WORKING = "working", "排版中"
         REVISION = "revision", "待大修"
         PUBLISHED = "published", "已发表"
+        COOLING = "cooling", "临时撤稿"
+        WITHDRAWN = "withdrawn", "撤稿"
         REVIEW = "review", "待盘点"
 
     title = models.CharField(max_length=250)
@@ -215,6 +217,17 @@ class Manuscript(models.Model):
     assignment = models.ForeignKey(Assignment, related_name="manuscripts", null=True, blank=True, on_delete=models.PROTECT)
     first_received = models.DateTimeField()
     queue_time = models.DateTimeField()
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_by = models.ForeignKey(Account, related_name="+", null=True, on_delete=models.SET_NULL)
+    withdrawn_day = models.DateField(null=True, blank=True)
+    withdraw_reason = models.CharField(max_length=300, blank=True)
+    resume_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    schedule_revision = models.PositiveBigIntegerField(default=0)
+
+    @property
+    def held(self):
+        return self.state in (self.State.COOLING, self.State.WITHDRAWN)
+
     revision_note = models.TextField(blank=True)
     claim_key = models.UUIDField(null=True, editable=False)
     published_at = models.DateTimeField(null=True, blank=True)
@@ -226,7 +239,7 @@ class Manuscript(models.Model):
 
     @property
     def state_tone(self):
-        return {"published": "blue", "revision": "red", "working": "amber",
+        return {"cooling": "purple", "withdrawn": "grey", "published": "blue", "revision": "red", "working": "amber",
                 "pending": "amber", "review": "ink"}[self.state]
 
     @property
@@ -251,10 +264,32 @@ class Slot(models.Model):
     manuscript = models.OneToOneField(Manuscript, related_name="slot", null=True, blank=True, on_delete=models.PROTECT)
     manual = models.BooleanField(default=False)
     extra = models.BooleanField(default=False)
+    temporary = models.BooleanField(default=False)
+    vacancy = models.CharField(max_length=10, blank=True, choices=[
+        ("", "正常"), ("held", "本期空缺"), ("skip", "本期停发"), ("missed", "当日未发"),
+    ])
+    revision = models.PositiveBigIntegerField(default=0)
 
     class Meta:
-        ordering = ["day", "channel__order", "pk"]
-        constraints = [models.UniqueConstraint(fields=["channel", "day"], name="one_channel_slot_per_day")]
+        ordering = ["day", "temporary", "channel__order", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["channel", "day"], condition=models.Q(temporary=False),
+                                    name="one_regular_channel_day"),
+            models.CheckConstraint(condition=models.Q(vacancy="") | models.Q(manuscript=None, temporary=False),
+                                   name="protected_gap_is_empty"),
+        ]
+
+
+class CalendarChange(models.Model):
+    request_id = models.UUIDField(unique=True, default=uuid4)
+    actor = models.ForeignKey(Account, null=True, on_delete=models.PROTECT)
+    action = models.CharField(max_length=32)
+    at = models.DateTimeField(default=timezone.now)
+    before = models.JSONField(default=dict)
+    after = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    reversible = models.BooleanField(default=True)
+    undone = models.BooleanField(default=False)
 
 
 class Audit(models.Model):
@@ -348,6 +383,10 @@ class System(models.Model):
     uid_validity = models.CharField(max_length=40, blank=True)
     last_uid = models.PositiveBigIntegerField(default=0)
     calendar_version = models.PositiveBigIntegerField(default=0)
+    temporary_default = models.BooleanField(default=True)
+    cooldown_minutes = models.PositiveIntegerField(default=1440)
+    last_recovery = models.DateTimeField(null=True, blank=True)
+    recovery_error = models.TextField(blank=True)
 
     @property
     def mail_busy(self):
