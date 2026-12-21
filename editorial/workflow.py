@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, Min
 from django.utils import timezone
 
 from .models import Assignment, Audit, Campaign, Channel, Manuscript, Round, Slot, System, Version
@@ -99,8 +99,12 @@ def marked_past_slots(channel, today):
     return Slot.objects.filter(channel=channel, day__lt=today, manuscript__isnull=False)
 
 
+def target_limit(today):
+    return today + timedelta(days=13 - today.weekday())
+
+
 def ensure_slots(channel, today, days):
-    existing = set(Slot.objects.filter(channel=channel, day__gte=today).values_list("day", flat=True))
+    existing = set(Slot.objects.filter(channel=channel, day__gte=today, temporary=False).values_list("day", flat=True))
     Slot.objects.bulk_create([
         Slot(channel=channel, day=day) for n in range(days)
         if (day := today + timedelta(days=n)).weekday() in channel.weekdays and day not in existing
@@ -112,7 +116,7 @@ def future_slots(channel, today, queue_size=0, target=None):
     if target:
         horizon = max(horizon, (target - today).days + 56)
     ensure_slots(channel, today, horizon)
-    return list(Slot.objects.filter(channel=channel, day__gte=today).exclude(
+    return list(Slot.objects.filter(channel=channel, day__gte=today, temporary=False, vacancy="").exclude(
         manuscript__state=Manuscript.State.PUBLISHED
     ).select_related("manuscript__editor").order_by("day"))
 
@@ -120,85 +124,61 @@ def future_slots(channel, today, queue_size=0, target=None):
 def apply_slots(slots, planned):
     changed = [slot for slot in slots if (slot.manuscript_id, slot.manual) != planned[slot.pk]]
     if changed:
+        touched = set()
+        for slot in changed:
+            for wid in (slot.manuscript_id, planned[slot.pk][0]):
+                if wid:
+                    touched.add(wid)
+            slot.revision += 1
+        Manuscript.objects.filter(pk__in=touched, state__in=AVAILABLE).update(
+            claim_key=None, schedule_revision=F("schedule_revision") + 1)
         Slot.objects.filter(pk__in=[slot.pk for slot in changed]).update(manuscript=None, manual=False)
         for slot in changed:
             slot.manuscript_id, slot.manual = planned[slot.pk]
-        Slot.objects.bulk_update(changed, ["manuscript", "manual"])
+        Slot.objects.bulk_update(changed, ["manuscript", "manual", "revision"])
     return bool(changed)
 
 
-def refresh_channel(channel, system):
+def refresh_channel(channel, system, actor=None):
     today = timezone.localdate()
     # A manually added date is an exception to the weekly rule. A manually
     # placed manuscript on a regular date still follows the weekly rule.
     valid_days = set(channel.weekdays)
-    regular = Slot.objects.filter(channel=channel, day__gte=today, extra=False).exclude(
+    regular = Slot.objects.filter(channel=channel, day__gte=today, extra=False, temporary=False, vacancy="", manual=False).exclude(
         manuscript__state=Manuscript.State.PUBLISHED
     )
     obsolete = [pk for pk, day in regular.values_list("pk", "day") if day.weekday() not in valid_days]
     if obsolete:
         Slot.objects.filter(pk__in=obsolete).delete()
     manuscripts = list(Manuscript.objects.filter(channel=channel, state__in=AVAILABLE)
-                       .exclude(slot__in=marked_past_slots(channel, today)).order_by("queue_time", "pk"))
+                       .exclude(slot__in=marked_past_slots(channel, today)).exclude(slot__temporary=True).order_by("queue_time", "pk"))
     slots = future_slots(channel, today, len(manuscripts))
     plan = schedule(slots, [work.pk for work in manuscripts])
+    changes = describe_plan(slots, plan) if any(s.manuscript_id != plan[s.pk][0] for s in slots) else []
     if apply_slots(slots, plan) or obsolete:
+        for change in changes:
+            Audit.objects.create(actor=actor, action="自动排期", manuscript_id=change["id"],
+                                 detail=f"{change['before'] or '候排'} → {change['after'] or '候排'}")
         system.calendar_version += 1
         system.save(update_fields=["calendar_version"])
 
 
-def schedule(slots, ordered_ids, moving=None, target=None):
+def schedule(slots, ordered_ids):
     """Manual positions are anchors. Refill all other dates in receipt order."""
+    dates = [slot.pk for slot in slots]
     valid = set(ordered_ids)
-    dates = [s.pk for s in slots]
-    anchors = {s.pk: s.manuscript_id for s in slots
-               if s.manual and s.manuscript_id in valid and s.manuscript_id != moving}
-    if moving is not None:
-        index = dates.index(target.pk)
-        source = next((i for i, s in enumerate(slots) if s.manuscript_id == moving), None)
-        # When moving backwards in the queue, pull intervening manual cards forward.
-        if source is not None and source < index and target.manuscript_id:
-            for i in range(source + 1, index + 1):
-                if dates[i] in anchors:
-                    anchors[dates[i - 1]] = anchors.pop(dates[i])
-        elif target.manuscript_id != moving:
-            end = next((i for i in range(index, len(slots))
-                        if slots[i].manuscript_id in (None, moving)), None)
-            if end is None:
-                raise ValidationError("后续没有可顺延的位置。")
-            for i in range(end - 1, index - 1, -1):
-                if dates[i] in anchors:
-                    anchors[dates[i + 1]] = anchors.pop(dates[i])
-        anchors[target.pk] = moving
+    anchors = {s.pk: s.manuscript_id for s in slots if s.manual and s.manuscript_id in valid}
     fixed = set(anchors.values())
     queue = iter(pk for pk in ordered_ids if pk not in fixed)
     return {pk: (anchors[pk], True) if pk in anchors else (next(queue, None), False)
             for pk in dates}
 
 
-def insertion_plan(manuscript, target):
-    today = timezone.localdate()
-    if manuscript.state not in AVAILABLE or target.day < today or target.channel_id != manuscript.channel_id:
-        raise ValidationError("请选择同栏目尚未发布的当前或未来发布位。")
-    if target.manuscript_id and target.manuscript.state == Manuscript.State.PUBLISHED:
-        raise ValidationError("已发布位置不能插稿。")
-    source = Slot.objects.filter(manuscript=manuscript).first()
-    ids = list(Manuscript.objects.filter(channel=manuscript.channel, state__in=AVAILABLE)
-               .exclude(slot__in=marked_past_slots(manuscript.channel, today).exclude(manuscript=manuscript))
-               .order_by("queue_time", "pk").values_list("pk", flat=True))
-    slots = future_slots(manuscript.channel, today, len(ids), target.day)
-    plan = schedule(slots, ids, manuscript.pk, target)
-    if source and source.day < today:
-        slots.append(source)
-        plan[source.pk] = (None, False)
-    return slots, plan
-
-
 def describe_plan(slots, plan):
     before = {slot.manuscript_id: slot.day for slot in slots if slot.manuscript_id}
     after = {wid: slot.day for slot in slots if (wid := plan[slot.pk][0])}
     works = Manuscript.objects.filter(pk__in=set(before) | set(after)).select_related("editor")
-    return [{"title": work.title, "editor": work.editor.label if work.editor else "未认领",
+    return [{"id": work.pk, "title": work.title, "editor": work.editor.label if work.editor else "未认领",
              "before": before.get(work.pk), "after": after.get(work.pk)}
             for work in works if before.get(work.pk) != after.get(work.pk)]
 
@@ -234,7 +214,6 @@ def file_manuscript(incoming, attachment, author, channel, title, actor, system,
 
 
 def stock_rows(today):
-    from django.db.models import Min
     active = Manuscript.objects.filter(state__in=AVAILABLE)
     grouped = active.values("channel_id").annotate(
         scheduled=Count("id", filter=Q(slot__day__gte=today)),
@@ -243,16 +222,25 @@ def stock_rows(today):
         unready=Count("id", filter=Q(slot__day=today, state__in=AVAILABLE[:2])),
     ).order_by()
     counts = {r["channel_id"]: r for r in grouped}
-    vacancies = dict(Slot.objects.filter(day__gte=today, manuscript__isnull=True)
+    regular = Slot.objects.filter(day__gte=today, temporary=False).exclude(vacancy="skip")
+    vacancies = dict(regular.filter(manuscript__isnull=True, vacancy="")
                      .values("channel_id").annotate(first=Min("day")).order_by().values_list("channel_id","first"))
-    coverage = {row["channel_id"]: row for row in Slot.objects.filter(
-        day__gte=today, day__lt=today+timedelta(days=28)
+    coverage = {row["channel_id"]: row for row in regular.filter(
+        day__lt=today+timedelta(days=28)
     ).values("channel_id").annotate(n=Count("id"), filled=Count("manuscript")).order_by()}
+    extras = {row["channel_id"]: row for row in Slot.objects.filter(
+        day__gte=today, day__lt=today+timedelta(days=28)
+    ).values("channel_id").annotate(
+        held=Count("id", filter=Q(vacancy="held")),
+        skipped=Count("id", filter=Q(vacancy="skip")),
+        temp_used=Count("id", filter=Q(temporary=True, manuscript__isnull=False)),
+        empty_temp=Count("id", filter=Q(temporary=True, manuscript__isnull=True)),
+    ).order_by()}
     result = []
     for channel in Channel.objects.all():
         values = counts.get(channel.pk, dict(scheduled=0, free=0, expired=0, unready=0))
         day = vacancies.get(channel.pk)
-        result.append(dict(values, coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
+        result.append(dict(values, extras=extras.get(channel.pk), coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
                            opening={"day": day} if day else None,
                            warning=day is not None and (day - today).days < channel.alert_days))
     return result

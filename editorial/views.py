@@ -24,7 +24,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 
-from . import forms, reporting
+from . import forms, reporting, scheduling
 from .publishing import can_claim_download, date_value, transition
 from .classification import word_labels, REMAINDER_DISMISSED, SubmissionMatcher, inventory_pending
 from .word_preview import PACKAGE_ERRORS, preview_body, preview_image
@@ -35,8 +35,8 @@ from .models import (
     Campaign, Channel, DAY_NAMES, Incoming, MailIssue, Manuscript, Reminder, Slot, System, Version,
 )
 from .workflow import (
-    AVAILABLE, advance_campaign, apply_slots, assignments, audit, describe_plan, desk_lock,
-    file_manuscript, insertion_plan, refresh_channel, stock_rows,
+    AVAILABLE, advance_campaign, assignments, audit, desk_lock,
+    file_manuscript, refresh_channel, stock_rows, target_limit,
 )
 
 
@@ -654,6 +654,9 @@ def history_review(request):
                         raise ValidationError("选中的稿件已被处理，请重新选择。")
                     for work in pending:
                         transition(request, work, action)
+                if action != "credit":
+                    Manuscript.objects.filter(pk=pk).update(schedule_revision=F("schedule_revision") + 1)
+                    Slot.objects.filter(manuscript=work).update(revision=F("revision") + 1)
                     for channel in {work.channel for work in pending}:
                         refresh_channel(channel, system)
                     system.calendar_version += 1
@@ -721,6 +724,7 @@ def complete_download(request, pk):
         return JsonResponse({"error": "Word 校验失败，未登记发表。"}, status=409)
     work.state = Manuscript.State.PUBLISHED
     work.editor = request.user
+    work.schedule_revision += 1
     work.published_at = timezone.now()
     work.published_version = current
     work.claim_key = uuid4()
@@ -793,31 +797,52 @@ def calendar_view(request):
         columns=[(day, DAY_NAMES[day.weekday()], [slot for slot in items if slot.day == day]) for day in days],
         start=start, end=days[-1], prev=start - timedelta(days=7), next=start + timedelta(days=7),
         focus=focus, queue=manuscripts, channels=Channel.objects.all(),
-        calendar_version=System.current().calendar_version)
+        calendar_version=System.current().calendar_version, limit=target_limit(today),
+        undo=scheduling.last_change(request.user),
+        targets=scheduling.movement_range(today).select_related("channel", "manuscript"),
+        pickable=works().filter(state__in=(Manuscript.State.PENDING, *scheduling.HELD))
+                         .order_by("queue_time", "pk"))
 
 
 @access()
 @require_POST
-def move(request):
+def calendar_action(request):
+    data = request.POST.dict()
+    ticket = data.pop("ticket", None)
+    data.pop("csrfmiddlewaretoken", None)
     try:
-        with transaction.atomic():
-            system = desk_lock()
-            if request.POST.get("version") != str(system.calendar_version):
-                return JsonResponse({"error": "日历已更新，请刷新后重新调整。"}, status=409)
-            work = get_object_or_404(Manuscript, pk=request.POST.get("work"))
-            target = get_object_or_404(Slot.objects.select_related("manuscript"), pk=request.POST.get("target"))
-            slots, plan = insertion_plan(work, target)
-            changes = describe_plan(slots, plan)
-            if request.POST.get("commit") == "1" and apply_slots(slots, plan):
-                system.calendar_version += 1
-                system.save(update_fields=["calendar_version"])
-                audit(request.user, "调整日历", "\n".join(
-                    f"{row['title']} · {row['editor']} · {row['before'] or '未排期'} → {row['after'] or '未排期'}"
-                    for row in changes), work)
-            return JsonResponse({"changes": changes, "version": system.calendar_version})
-    except (ValidationError, ValueError) as exc:
-        return JsonResponse({"error": exc.messages[0] if isinstance(exc, ValidationError) else "请选择稿件及日期。"},
-                            status=400)
+        return JsonResponse(scheduling.run(request.user, data, ticket))
+    except scheduling.Conflict as exc:
+        return JsonResponse({"error": str(exc)}, status=409)
+    except ValidationError as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
+    except (KeyError, ValueError, OverflowError):
+        return JsonResponse({"error": "请核对稿件、时间和发布位置，必要时刷新日历。"}, status=400)
+
+
+@access()
+def calendar_version(request):
+    return JsonResponse({"version": System.current().calendar_version, "now": timezone.now(),
+                         "day": timezone.localdate()})
+
+
+@access()
+@require_POST
+@transaction.atomic
+def move(request):
+    # Compatibility for open calendars using the original move dialog.
+    system = desk_lock()
+    if request.POST.get("version") != str(system.calendar_version):
+        return JsonResponse({"error": "日历已更新，请刷新后重新调整。"}, status=409)
+    data = dict(op="move", work=request.POST.get("work"), target=request.POST.get("target"))
+    try:
+        result = scheduling.run(request.user, data)
+        if request.POST.get("commit") == "1" and result.get("ticket"):
+            result = scheduling.run(request.user, data, result["ticket"])
+        result.setdefault("version", system.calendar_version)
+        return JsonResponse(result)
+    except (KeyError, TypeError, ValueError, scheduling.Conflict, ValidationError):
+        return JsonResponse({"error": "请选择有效的同栏目发布位。"}, status=400)
 
 
 @access("chief")
@@ -831,7 +856,7 @@ def add_slot(request):
     with transaction.atomic():
         system = desk_lock()
         channel = get_object_or_404(Channel, pk=request.POST.get("channel"))
-        slot, created = Slot.objects.get_or_create(channel=channel, day=day, defaults={"extra": True})
+        slot, created = Slot.objects.get_or_create(channel=channel, day=day, temporary=False, defaults={"extra": True})
         if created or not slot.extra:
             if not created:
                 slot.extra = True

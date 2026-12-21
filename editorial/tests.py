@@ -367,15 +367,15 @@ class WorkflowTests(TestCase):
             "order": self.channel.order, "weekdays": [new_day.weekday()],
         })
         self.assertRedirects(response, reverse("settings_list", args=["channels"]))
-        self.assertFalse(Slot.objects.filter(pk=old_slot.pk).exists())
+        self.assertTrue(Slot.objects.filter(pk=old_slot.pk, manual=True).exists())
         self.assertTrue(Slot.objects.filter(pk=past_slot.pk).exists())
         work.refresh_from_db()
-        self.assertEqual(work.slot.day, new_day)
+        self.assertEqual(work.slot.day, today)
         self.assertEqual(work.state, Manuscript.State.WORKING)
         self.assertEqual(work.editor, self.editor)
         self.assertTrue(Slot.objects.filter(channel=self.channel, day=extra_date, extra=True).exists())
         self.assertTrue(all(day.weekday() == new_day.weekday() for day in
-                            Slot.objects.filter(channel=self.channel, day__gte=today, extra=False)
+                            Slot.objects.filter(channel=self.channel, day__gte=today, extra=False, manual=False)
                             .values_list("day", flat=True)))
 
     def test_reminder_draft_sends_only_on_confirmation_and_only_once(self):

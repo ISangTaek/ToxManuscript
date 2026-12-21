@@ -41,7 +41,8 @@ def transition(request, work, action):
         editor = get_object_or_404(Account, is_active=True, pk=request.POST.get("editor"))
         audit(request.user, "交接排版", f"{work.editor} → {editor}", work)
         work.editor = editor
-        work.save(update_fields=["editor"])
+        work.claim_key = None
+        work.save(update_fields=["editor", "claim_key"])
         return
     if action == "withdraw":
         if work.state != state.PUBLISHED or not work.claim_key or str(work.claim_key) != request.POST.get("key"):
