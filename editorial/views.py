@@ -75,6 +75,8 @@ def screen(request, template, title, active, **values):
     return render(request, template, {
         "heading": title, "active": active, "today": timezone.localdate(),
         "demo": settings.DEMO,
+        "server_time": timezone.now(),
+        "cooling_count": Manuscript.objects.filter(state=Manuscript.State.COOLING).count(),
         "pending_mail_count": Incoming.objects.filter(state=Incoming.State.PENDING).count(),
         "pending_review_count": Manuscript.objects.filter(state=Manuscript.State.REVIEW).count(),
         **values,
@@ -536,7 +538,7 @@ def manuscripts(request):
         filters.pop("state")
         query_string = filters.urlencode()
         return redirect(reverse("published_manuscripts") + (f"?{query_string}" if query_string else ""))
-    items = works().exclude(state=Manuscript.State.PUBLISHED)
+    items = works().exclude(state__in=(Manuscript.State.PUBLISHED, *scheduling.HELD))
     if request.GET.get("mine"):
         items = items.filter(editor=request.user)
     drafts = None
@@ -570,7 +572,7 @@ def manuscripts(request):
     )
     return screen(request, "manuscripts.html", "稿件库", "manuscripts",
                   items=Paginator(items, 50).get_page(request.GET.get("page")), query=query, state=state, category=category,
-                  choices=[choice for choice in Manuscript.State.choices if choice[0] != Manuscript.State.PUBLISHED],
+                  choices=[choice for choice in Manuscript.State.choices if choice[0] not in (Manuscript.State.PUBLISHED, *scheduling.HELD)],
                   channels=Channel.objects.all(),
                   selected_date=request.GET.get("date", ""), config=System.current(),
                   drafts=drafts, cloud_pending=cloud_pending,
@@ -771,6 +773,8 @@ def manuscript(request, pk):
     work = get_object_or_404(works().select_related("published_version__attachment")
                              .prefetch_related("versions__attachment__incoming"), pk=pk)
     active = "published" if work.state == Manuscript.State.PUBLISHED else "manuscripts"
+    if work.held:
+        active = "withdrawals"
     version = displayed_version(work)
     return screen(request, "manuscript.html", work.title, active, work=work,
         word_body=preview_body(version.attachment, work.pk) if version else "",
@@ -781,6 +785,32 @@ def manuscript(request, pk):
         history=work.audit_set.select_related("actor")[:40],
         credit=Assignment.objects.filter(author=work.author, round__campaign__channel=work.channel)
             .select_related("round__campaign")[:80])
+
+
+@access()
+def withdrawals(request):
+    items = works().filter(state__in=scheduling.HELD).select_related("withdrawn_by")
+    stats = items.aggregate(total=Count("pk"), cooling=Count("pk", filter=Q(state="cooling")),
+                            permanent=Count("pk", filter=Q(state="withdrawn")))
+    query = request.GET.get("q", "").strip()[:100]
+    state = request.GET.get("state", "")
+    channel = request.GET.get("channel", "")
+    if query:
+        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query)
+                             | Q(author__pen__icontains=query))
+    if state in scheduling.HELD:
+        items = items.filter(state=state)
+    if channel.isdigit():
+        items = items.filter(channel_id=channel)
+    order = request.GET.get("order", "")
+    items = items.order_by(F("resume_at").asc(nulls_last=True), "pk") if order == "time" else items.order_by("-withdrawn_at")
+    config = System.current()
+    return screen(request, "withdrawals.html", "撤稿管理", "withdrawals", stats=stats, config=config,
+                  q=query, state=state, channel=channel, order=order, channels=Channel.objects.all(),
+                  filtered=list(items.values_list("pk", flat=True)),
+                  all_ids=list(Manuscript.objects.filter(state__in=scheduling.HELD).values_list("pk", flat=True)),
+                  undo=scheduling.last_change(request.user), calendar_version=config.calendar_version,
+                  items=Paginator(items, 40).get_page(request.GET.get("page")))
 
 
 @access()

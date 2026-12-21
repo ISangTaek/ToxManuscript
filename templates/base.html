@@ -1,7 +1,7 @@
 {% load static %}<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ heading }} · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}?v=20261216-word"><script src="{% static 'desk.js' %}?v=20261214-claim" defer></script>
-</head><body>
+<title>{{ heading }} · 未毒先知</title><link rel="stylesheet" href="{% static 'desk.css' %}?v=v22"><script src="{% static 'desk.js' %}?v=v22" defer></script>
+<script src="{% static 'schedule.js' %}?v=v22" defer></script></head><body data-now="{{ server_time|date:'c' }}" data-version-url="{% url 'calendar_version' %}">
 <a class="skip" href="#main">跳到内容</a>
 <div class="shell">
 <aside class="sidebar">
@@ -14,6 +14,7 @@
 <a class="{% if active == 'today' %}selected{% endif %}" href="{% url 'editor_dashboard' %}"><i>▤</i>今日编务</a>
 <a class="{% if active == 'inbox' %}selected{% endif %}" href="{% url 'inbox' %}"><i>✉</i>收件与分拣{% if pending_mail_count %}<span class="nav-count" aria-label="{{ pending_mail_count }} 封待分拣邮件">{{ pending_mail_count }}</span>{% endif %}</a>
 <a class="{% if active == 'manuscripts' %}selected{% endif %}" href="{% url 'manuscripts' %}"><i>▱</i>稿件库{% if pending_review_count %}<span class="nav-count" aria-label="{{ pending_review_count }} 篇待盘点稿件">{{ pending_review_count }}</span>{% endif %}</a>
+<a class="{% if active == 'withdrawals' %}selected{% endif %}" href="{% url 'withdrawals' %}"><i>◷</i>撤稿管理{% if cooling_count %}<span class="nav-count cooling">{{ cooling_count }}</span>{% endif %}</a>
 <a class="{% if active == 'published' %}selected{% endif %}" href="{% url 'published_manuscripts' %}"><i>✓</i>已发表</a>
 <a class="{% if active == 'calendar' %}selected{% endif %}" href="{% url 'calendar' %}"><i>▦</i>发布日历</a>
 <a class="{% if active == 'progress' %}selected{% endif %}" href="{% url 'progress' %}"><i>◷</i>交稿与催稿</a>

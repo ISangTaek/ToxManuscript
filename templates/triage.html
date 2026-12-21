@@ -6,7 +6,7 @@
 {% if item.cloud_error %}<p class="notice">{{ item.cloud_error }}</p>{% endif %}
 {% for link in cloud_links %}<p><a href="{{ link }}" target="_blank" rel="noopener noreferrer">打开原云附件{% if cloud_links|length > 1 %} {{ forloop.counter }}{% endif %} ↗</a></p>{% endfor %}
 {% for att in item.attachments.all %}<div class="file-row"><span>▱ {{ att.name }}<small>{{ att.size|filesizeformat }}</small></span>{% if not att.is_word %}<a class="button small" href="{% url 'download' att.pk %}">下载附件</a>{% endif %}</div>{% empty %}<p class="muted">邮件没有附件。</p>{% endfor %}
-{% for version in filed %}<p><a href="{% url 'manuscript' version.manuscript_id %}">{{ version.manuscript.title }} · 第 {{ version.number }} 版 →</a></p>{% endfor %}</div></section>
+{% for version in filed %}<p><a href="{% url 'manuscript' version.manuscript_id %}">{{ version.manuscript.title }} · 第 {{ version.number }} 版 →</a>{% include "parts/cooling.html" with work=version.manuscript %}</p>{% endfor %}</div></section>
 <section class="panel"><div class="panel-head"><h2>分拣</h2></div><div class="card-body">
 {% if item.state == 'pending' %}<p class="notice">{{ triage_reason|default:"请核对作者、栏目和主稿。" }}</p>
 {% if sender_author %}

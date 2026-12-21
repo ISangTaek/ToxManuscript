@@ -12,7 +12,7 @@
 {% for cell in values %}<td>{% if cell %}
 {% if online and not cell.met and cell.task.round.start <= today and cell.task.author.active %}<label class="check"><input name="tasks" type="checkbox" value="{{ cell.task.pk }}">待交</label>{% endif %}
 <details><summary class="{% if cell.met %}blue{% elif online %}accent{% endif %}">{{ cell.text }}</summary>
-{% for work in cell.works %}<a class="block" href="{% url 'manuscript' work.pk %}">{{ work.title }} · {{ work.get_state_display }}</a>{% empty %}尚无稿件{% endfor %}</details>
+{% for work in cell.works %}<a class="block" href="{% url 'manuscript' work.pk %}">{{ work.title }} · {{ work.get_state_display }}</a>{% include "parts/cooling.html" %}{% empty %}尚无稿件{% endfor %}</details>
 {% else %}—{% endif %}</td>{% endfor %}<td>{{ summary }}</td></tr>{% endfor %}{% endif %}
 </tbody></table></section>
 {% if online %}<button class="button primary section-gap">预览勾选的催稿邮件</button>{% endif %}</form>{% endblock %}

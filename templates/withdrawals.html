@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% block content %}
+<div data-today="{{ today|date:'Y-m-d' }}" data-schedule data-version="{{ calendar_version }}" data-action="{% url 'calendar_action' %}">
+{% csrf_token %}
+<div class="intro intro-row">
+ <div><h1>撤稿管理</h1><p>冷却到期后按收件时间自动回排，撤稿可在此恢复或从日历直接选用。</p></div>
+ <div class="toolbar">{% include "parts/undo.html" %}
+ {% if user.can_manage %}<button class="button" data-op="settings">撤稿设置</button>{% endif %}</div>
+</div>
+<div class="toolbar hold-tabs">
+ <a class="button {% if not state %}primary{% endif %}" href="?">全部 {{ stats.total }}</a>
+ <a class="button {% if state == 'cooling' %}primary{% endif %}" href="?state=cooling">临时撤稿 {{ stats.cooling }}</a>
+ <a class="button {% if state == 'withdrawn' %}primary{% endif %}" href="?state=withdrawn">撤稿 {{ stats.permanent }}</a>
+</div>
+<form method="get" class="toolbar filter">
+ <input type="hidden" name="state" value="{{ state }}">
+ <input type="search" name="q" value="{{ q }}" placeholder="标题、作者或笔名" aria-label="搜索撤稿">
+ <select name="channel" aria-label="栏目"><option value="">全部栏目</option>{% for item in channels %}<option value="{{ item.pk }}" {% if channel == item.pk|stringformat:"s" %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select>
+ <select name="order" aria-label="排序"><option value="">最近撤稿优先</option><option value="time" {% if order == 'time' %}selected{% endif %}>最早恢复优先</option></select><button class="button">筛选</button>
+</form>
+<div class="toolbar hold-bar">
+ <button class="button small primary" data-op="restore" data-bulk>恢复选中</button>
+ <button class="button small" data-op="permanent" data-bulk>选中转为撤稿</button>
+ {% if user.can_manage %}<button class="button small" data-op="reset" data-bulk>批量调整冷却</button>{% endif %}
+ {% if filtered and filtered|length != stats.total %}<button class="button small" data-op="restore" data-ids="{{ filtered|join:',' }}">恢复筛选结果（{{ filtered|length }}）</button>{% endif %}
+ {% if stats.total %}<button class="button small" data-op="restore" data-ids="{{ all_ids|join:',' }}">全部恢复（{{ stats.total }}）</button>{% endif %}
+</div>
+<section class="panel table-wrap"><table><thead><tr>
+<th><input type="checkbox" data-check-all aria-label="全选本页"></th><th>稿件 / 作者</th><th>撤稿信息</th><th>状态与剩余时间</th><th>操作</th>
+</tr></thead><tbody>
+{% for work in items %}
+<tr><td><input type="checkbox" data-row value="{{ work.pk }}" aria-label="选择 {{ work.title }}"></td>
+<td><a class="block" href="{% url 'manuscript' work.pk %}"><strong>{{ work.title }}</strong></a>
+<small>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.queue_time|date:"m-d H:i" }}</small></td>
+<td>{{ work.withdrawn_by.label|default:"系统" }} · {{ work.withdrawn_at|date:"m-d H:i" }}
+<small>原排期 {{ work.withdrawn_day|date:"Y-m-d"|default:"候排" }}　{{ work.withdraw_reason }}</small></td>
+<td>{% include "parts/status.html" %}{% if work.resume_at %}<small>恢复于 {{ work.resume_at|date:"m-d H:i:s" }}</small>{% endif %}</td>
+<td><div class="mini-tools">
+ <button data-op="restore" data-ids="{{ work.pk }}">恢复</button>
+ {% if work.resume_at %}
+ <button data-op="extend" data-ids="{{ work.pk }}">延长冷却</button>
+ <button data-op="reset" data-ids="{{ work.pk }}">重设</button>
+ <button data-op="permanent" data-ids="{{ work.pk }}">转为撤稿</button>
+ {% else %}<button data-op="cool" data-ids="{{ work.pk }}">转为临时撤稿</button>{% endif %}
+</div></td></tr>
+{% empty %}<tr><td colspan="5" class="empty">暂无符合条件的撤稿。</td></tr>{% endfor %}
+</tbody></table></section>
+{% include "parts/pager.html" with page=items %}
+{% include "parts/schedule_dialog.html" %}
+</div>{% endblock %}

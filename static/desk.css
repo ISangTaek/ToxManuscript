@@ -340,3 +340,29 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 
 .daily-actions { max-width:none; grid-template-columns:minmax(0,1fr); row-gap:14px; }
 .claim-block .published-lock:disabled { background:#e8e8e8; color:#585e67; border-color:#ddd; opacity:1; cursor:default; }
+
+[hidden] { display:none !important; }
+.pill.purple, .countdown { color:#64468c; background:#f1ebf7; }
+.nav-count.cooling { background:#76599c; }
+.pill.grey { color:#525b6a; background:#eceef2; }
+.countdown, .received-time { display:inline-block; font:12px/1.6 var(--sans, sans-serif); font-variant-numeric:tabular-nums; cursor:help; border-radius:3px; padding-inline:3px; }
+.countdown { white-space:nowrap; }
+.hold-bar { margin:16px 0; }
+.hold-bar, .hold-tabs, .mini-tools, #schedule-dialog .toolbar { display:flex; gap:7px; flex-wrap:wrap; }
+.mini-tools button { color:var(--blue); background:transparent; font-size:12px; padding:3px 4px; border:1px solid var(--line); border-radius:4px; cursor:pointer; }
+.mini-tools button:hover { background:#edf1fa; border-color:var(--blue); }
+.mini-tools [data-op="pull"], .mini-tools [data-op="delete"] { color:var(--red); }
+#schedule-dialog { width:min(580px,94vw); max-height:90dvh; overflow:auto; }
+#schedule-dialog .panel-head { padding:0 0 10px; }
+#schedule-dialog .dialog-inner { grid-template-columns:minmax(0,1fr); }
+#schedule-context,#schedule-status,#schedule-report { overflow-wrap:anywhere; }
+#schedule-report:empty,#schedule-context:empty,#schedule-status:empty { display:none; }
+#schedule-status { color:var(--red); margin:0; }
+#schedule-dialog .schedule-buttons { justify-content:flex-end; background:var(--surface); position:sticky; bottom:0; padding:10px 0; }
+#schedule-dialog .pick-list { max-height:32vh; overflow:auto; margin-top:10px; }
+#schedule-dialog .pick-list label { display:flex; gap:10px; align-items:center; padding:10px 6px; cursor:pointer; border-bottom:1px solid var(--line); }
+#schedule-dialog .pick-list label:has(:checked) { background:#eef3fa; }
+#schedule-dialog .pick-list input { flex:none; width:16px; }
+#schedule-dialog small { display:block; color:var(--muted); }
+.impact { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; padding:10px 12px; background:#f6f3ed; font-size:13px; }
+.impact dd { margin:0; text-align:right; }

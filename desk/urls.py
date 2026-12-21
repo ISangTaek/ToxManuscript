@@ -29,6 +29,7 @@ urlpatterns = [
     path("manuscripts/<int:pk>/word/", views.published_word, name="published_word"),
     path("manuscripts/<int:pk>/preview/<str:relation>/", views.manuscript_image, name="manuscript_image"),
     path("attachments/<int:pk>/", views.download, name="download"),
+    path("withdrawals/", views.withdrawals, name="withdrawals"),
     path("calendar/", views.calendar_view, name="calendar"),
     path("calendar/action/", views.calendar_action, name="calendar_action"),
     path("calendar/version/", views.calendar_version, name="calendar_version"),

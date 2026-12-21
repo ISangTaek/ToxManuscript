@@ -50,6 +50,10 @@ services:
     <<: *app
     command: ["/usr/local/bin/python", "manage.py", "desk_worker"]
 
+  recovery:
+    <<: *app
+    command: ["/usr/local/bin/python", "manage.py", "recover_withdrawals"]
+
   gateway:
     image: public.ecr.aws/docker/library/caddy:2-alpine
     environment:
@@ -63,4 +67,3 @@ services:
       web:
         condition: service_healthy
     restart: unless-stopped
-

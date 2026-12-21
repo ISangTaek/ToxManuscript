@@ -1,0 +1,1 @@
+{% if work.resume_at %}<time class="countdown" tabindex="0" datetime="{{ work.resume_at|date:'c' }}" title="撤下于 {{ work.withdrawn_at|date:'Y-m-d H:i:s' }}，预计 {{ work.resume_at|date:'Y-m-d H:i:s' }} 按收件时间自动回排。可提前恢复或选用。">◷ {{ work.resume_at|date:'m-d H:i:s' }}</time>{% endif %}

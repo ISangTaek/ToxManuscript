@@ -512,3 +512,26 @@ def run(actor, data, ticket=None):
     else:
         result["note"] = "当前安排无需调整。"
     return result
+
+
+@transaction.atomic
+def recover_due():
+    system = desk_lock()
+    now = timezone.now()
+    due = Manuscript.objects.filter(state=State.COOLING, resume_at__lte=now)
+    past = Slot.objects.filter(vacancy="held", day__lt=timezone.localdate())
+    if past.exists():
+        board = Board(None, system, now)
+        board.apply({"op": "midnight"})
+        if board.difference():
+            board.persist(uuid4(), "midnight", board.summary("midnight"))
+    ids = list(due.values_list("pk", flat=True))
+    if ids:
+        board = Board(None, system, now)
+        board.recover([board.works[i] for i in ids])
+        if board.difference():
+            board.persist(uuid4(), "expiry", board.summary("expiry"))
+    system.last_recovery = now
+    system.recovery_error = ""
+    system.save(update_fields=["last_recovery", "recovery_error"])
+    return len(ids)

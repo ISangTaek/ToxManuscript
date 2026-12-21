@@ -7,7 +7,8 @@
 <div class="stat-strip triple">
 <a href="{% url 'settings_list' 'accounts' %}" class="stat"><span>启用账号</span><strong>{{ accounts }}</strong><small>个</small></a>
 <a href="{% url 'mail' %}" class="stat stat-text"><span>收件服务</span><strong>{% if demo %}样例邮件{% elif config.last_error %}同步异常{% elif stale %}同步延迟{% elif config.enabled %}已启用{% else %}未启用{% endif %}</strong><small>{% if config.last_sync %}最近同步 {{ config.last_sync|date:"m-d H:i" }}{% else %}暂无同步记录{% endif %}</small></a>
-<div class="stat stat-text"><span>后台任务</span><strong>{% if config.worker_error %}有异常{% elif delayed %}心跳延迟{% elif config.last_worker %}运行中{% else %}等待启动{% endif %}</strong><small>{{ config.last_worker|date:"m-d H:i" }}</small></div></div>
+<div class="stat stat-text"><span>后台任务</span><strong>{% if config.worker_error %}有异常{% elif delayed %}心跳延迟{% elif config.last_worker %}运行中{% else %}等待启动{% endif %}</strong><small>{{ config.last_worker|date:"m-d H:i" }} · 撤稿检查 {{ config.last_recovery|date:"H:i:s"|default:"等待启动" }}</small></div></div>
+{% if config.recovery_error %}<p class="notice error">撤稿恢复任务异常 · {{ config.recovery_error }}</p>{% endif %}
 {% if config.last_error %}<p class="notice error">{{ config.last_error }}</p>{% endif %}{% if config.worker_error %}<p class="notice error">{{ config.worker_error }}</p>{% endif %}
 {% endif %}
 <div class="workspace-grid"><div class="stack">

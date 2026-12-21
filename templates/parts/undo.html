@@ -1,0 +1,1 @@
+<button type="button" class="button small" data-op="undo" {% if undo %}data-batch="{{ undo.pk }}" title="撤销 {{ undo.at|date:'m-d H:i' }} · {{ undo.result.label }}"{% else %}disabled{% endif %}>↶ 撤销{% if undo %} · {{ undo.result.label }}{% endif %}</button>
