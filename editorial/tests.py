@@ -190,7 +190,6 @@ class WorkflowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         with ZipFile(BytesIO(b"".join(response.streaming_content))) as file:
             self.assertIn("word/document.xml", file.namelist())
-        response.close()
         first.refresh_from_db()
         self.assertEqual(first.state, Manuscript.State.PENDING)
         proof = {"action": "complete_download", "receipt": response["X-Claim"], "digest": att.digest}
@@ -258,6 +257,25 @@ class WorkflowTests(TestCase):
         self.assertContains(self.client.get(path), "撤回已发表")
         self.assertNotContains(self.client.get(path), "data-claim-form")
 
+    def test_late_download_cannot_publish_withdrawn_work_even_after_undo(self):
+        work, _ = self.sample("在途回执")
+        path = reverse("manuscript", args=[work.pk])
+        response = self.client.post(path, {"action":"claim"})
+        self.assertTrue(b"".join(response.streaming_content))
+        receipt = dict(action="complete_download", receipt=response["X-Claim"], digest=work.current.attachment.digest)
+        body = dict(op="pull", work=work.pk)
+        ticket = self.client.post("/calendar/action/", body).json()["ticket"]
+        self.assertEqual(self.client.post("/calendar/action/", dict(body, ticket=ticket)).status_code, 200)
+        self.assertEqual(self.client.post(path, receipt).status_code, 409)
+        work.refresh_from_db()
+        self.assertEqual(work.state, "cooling")
+        body = dict(op="undo", batch=self.editor.calendarchange_set.latest("id").pk)
+        ticket = self.client.post("/calendar/action/", body).json()["ticket"]
+        self.assertEqual(self.client.post("/calendar/action/", dict(body, ticket=ticket)).status_code, 200)
+        self.assertEqual(self.client.post(path, receipt).status_code, 409)
+        work.refresh_from_db()
+        self.assertEqual(work.state, "pending")
+
     def test_first_verified_download_wins_and_withdraw_keeps_slot(self):
         work, _ = self.sample("并行认领")
         slot_id = work.slot.pk
@@ -266,7 +284,7 @@ class WorkflowTests(TestCase):
         def request_word(user):
             self.client.force_login(user)
             response = self.client.post(path, {"action":"claim"})
-            response.close()
+            self.assertTrue(b"".join(response.streaming_content))
             return dict(action="complete_download", receipt=response["X-Claim"], digest=work.current.attachment.digest)
         first = request_word(self.editor)
         second = request_word(other)
@@ -302,7 +320,6 @@ class WorkflowTests(TestCase):
         picture.file.save("figure.png", SimpleUploadedFile("figure.png", b"test"))
         response = self.client.get(reverse("download", args=[picture.pk]))
         self.assertEqual(b"".join(response.streaming_content), b"test")
-        response.close()
         self.assertTrue(Audit.objects.filter(actor=self.editor, action="下载邮件附件", detail__contains="配图.png").exists())
 
     def test_issue_and_manual_order_survive_refresh(self):
@@ -362,10 +379,13 @@ class WorkflowTests(TestCase):
         self.assertTrue(Slot.objects.get(channel=self.channel, day=extra_date).extra)
 
         new_day = today + timedelta(days=1)
-        response = self.client.post(reverse("settings_edit", args=["channels", self.channel.pk]), {
-            "name": self.channel.name, "aliases": self.channel.aliases, "alert_days": 7,
-            "order": self.channel.order, "weekdays": [new_day.weekday()],
-        })
+        path = reverse("settings_edit", args=["channels", self.channel.pk])
+        body = {"name": self.channel.name, "aliases": self.channel.aliases, "alert_days": 7,
+                "order": self.channel.order, "weekdays": [new_day.weekday()]}
+        preview = self.client.post(path, body)
+        self.assertContains(preview, "保留例外并保存")
+        self.assertContains(preview, work.title)
+        response = self.client.post(path, dict(body, preserve=preview.context["preserve"]))
         self.assertRedirects(response, reverse("settings_list", args=["channels"]))
         self.assertTrue(Slot.objects.filter(pk=old_slot.pk, manual=True).exists())
         self.assertTrue(Slot.objects.filter(pk=past_slot.pk).exists())
@@ -480,7 +500,6 @@ class WorkflowTests(TestCase):
         response = self.client.get(download)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(b"".join(response.streaming_content), buffer.getvalue())
-        response.close()
         self.assertTrue(Audit.objects.filter(actor=self.editor, manuscript=work, action="下载稿件 Word").exists())
         self.client.logout()
         self.assertEqual(self.client.get(download).status_code, 302)

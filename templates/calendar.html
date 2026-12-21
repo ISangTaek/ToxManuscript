@@ -2,7 +2,7 @@
 <div data-calendar data-schedule data-version="{{ calendar_version }}" data-today="{{ today|date:'Y-m-d' }}" data-action="{% url 'calendar_action' %}">
 {% csrf_token %}
 <div class="intro intro-row"><div><h1>发布日历</h1><p>可移动至 {{ limit|date:"m 月 d 日" }}，按收件时间排期</p></div><div class="toolbar">{% if user.can_manage %}<details class="slot-add"><summary class="button">＋ 增加发布位</summary><form method="post" action="{% url 'add_slot' %}" class="fields">{% csrf_token %}<label>栏目<select name="channel">{% for channel in channels %}<option value="{{ channel.pk }}">{{ channel.name }}</option>{% endfor %}</select></label><label>发布日<input type="date" name="day" value="{{ focus|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required></label><button class="button primary">添加发布位</button></form></details>{% endif %}
-{% if end >= today %}<button type="button" class="button small" data-op="week" data-day="{{ start|date:'Y-m-d' }}">按时间重排本周</button>{% endif %}
+{% if end >= today %}<button type="button" class="button small" data-op="week" data-day="{{ start|date:'Y-m-d' }}">按时间重排本周 · {{ start|date:"m.d" }}–{{ end|date:"m.d" }}</button>{% endif %}
 {% include "parts/undo.html" %}</div></div>
 <button type="button" class="button small view-switch" data-week>切换周视图</button><div class="calendar-top"><div><strong>{{ start|date:"Y.m.d" }} — {{ end|date:"m.d" }}</strong></div><div class="toolbar"><a class="button small" href="?date={{ prev|date:'Y-m-d' }}" aria-label="上一周">←</a><a class="button small" href="{% url 'calendar' %}">本周</a><a class="button small" href="?date={{ next|date:'Y-m-d' }}" aria-label="下一周">→</a></div></div>
 <div class="calendar-scroll"><div class="week">
@@ -11,7 +11,7 @@
  <header><span>{{ label }}</span><strong>{{ day|date:"d" }}</strong></header>
  {% for slot in slots %}
  {% with work=slot.manuscript %}
- <article class="calendar-card {% if slot.temporary %}temporary{% endif %} {% if not work %}{% if slot.vacancy or slot.temporary or day < today %}quiet-slot{% else %}vacant{% endif %}{% endif %}"
+ <article data-slot-version="{{ slot.revision }}" data-work-version="{{ work.schedule_revision }}" class="calendar-card {% if slot.temporary %}temporary{% endif %} {% if not work %}{% if slot.vacancy or slot.temporary or day < today %}quiet-slot{% else %}vacant{% endif %}{% endif %}"
   {% if day >= today and day <= limit and not slot.temporary and not slot.vacancy and not slot.manual and work.state != 'published' %}data-target="{{ slot.pk }}" data-column="{{ slot.channel_id }}"{% endif %}
   {% if work %}data-work="{{ work.pk }}" {% if work.state != 'published' %}draggable="true"{% endif %}{% endif %}>
   <div class="cal-meta"><span class="tag {{ slot.channel.tone }}">{{ slot.channel.name }}</span>
@@ -41,7 +41,7 @@
 </section>{% endfor %}</div></div>
 <section class="panel section-gap"><div class="panel-head"><h2>候排与过期稿件</h2><a href="{% url 'withdrawals' %}">撤稿管理 →</a></div>
 <div class="card-body queue">
-{% for work in queue %}<article class="calendar-card" draggable="true" data-work="{{ work.pk }}">
+{% for work in queue %}<article data-work-version="{{ work.schedule_revision }}" class="calendar-card" draggable="true" data-work="{{ work.pk }}">
 <div class="cal-meta"><span class="tag {{ work.channel.tone }}">{{ work.channel.name }}</span>{% include "parts/received.html" %}</div>
 {% if work.slot %}<small class="accent block">过期待核实 · {{ work.slot.day|date:"Y-m-d" }}</small>{% else %}<small class="block">候排</small>{% endif %}
 {% include "parts/calendar_work.html" %}</article>

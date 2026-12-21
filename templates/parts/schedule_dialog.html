@@ -5,9 +5,10 @@
 <div id="schedule-context" class="muted"></div>
 <form id="schedule-inputs" class="fields">
  <label data-show="move">目标发布位<select name="target">
- {% for target in targets %}<option data-column="{{ target.channel_id }}" data-existing="{{ target.manuscript_id|default:'' }}" value="{{ target.pk }}">{{ target.day|date:"Y-m-d" }} {% if target.day|date:"W" == today|date:"W" %}本周{% else %}下周{% endif %} · {{ target.channel.name }} · {{ target.manuscript.title|default:"空缺" }}</option>{% endfor %}
+ {% for target in targets %}<option data-revision="{{ target.revision }}" data-column="{{ target.channel_id }}" data-existing="{{ target.manuscript_id|default:'' }}" value="{{ target.pk }}">{{ target.day|date:"Y-m-d" }} {% if target.day|date:"W" == today|date:"W" %}本周{% else %}下周{% endif %} · {{ target.channel.name }} · {{ target.manuscript.title|default:"空缺" }}</option>{% endfor %}
  </select></label>
  <label data-show="extra">选择栏目<select name="channel">{% for channel in channels %}<option value="{{ channel.pk }}">{{ channel.name }}</option>{% endfor %}</select></label>
+ <small data-show="pull">{% if config.temporary_default %}默认临时撤稿，冷却 {{ config.cooldown_minutes }} 分钟。{% else %}默认撤稿，需主动恢复。{% endif %}</small>
  <label data-show="pull">撤下原因（选填）<input name="reason" maxlength="300" list="withdraw-reasons" placeholder="填写或选择原因"></label>
  <datalist id="withdraw-reasons"><option value="取消当日推送"><option value="核对内容"><option value="作者要求暂缓"></datalist>
  <div data-show="assign swap" id="picker">
@@ -15,8 +16,8 @@
    <input type="search" placeholder="标题、姓名、笔名" aria-label="检索候选稿件" id="pick-query"></div>
    <div class="pick-list">{% for work in pickable %}
      <label data-column="{{ work.channel_id }}" data-pen="{{ work.author.pen }}" data-pick="{% if work.held %}held{% else %}available{% endif %}">
-      <input type="radio" name="chosen" value="{{ work.pk }}"><span><strong>{{ work.title }}</strong>
-      <small>{{ work.author.name }} · {{ work.queue_time|date:"Y-m-d H:i:s" }} · {% if work.held %}{% include "parts/status.html" %}{% elif work.slot %}{{ work.slot.day|date:"Y-m-d" }}{% if work.slot.temporary %} 临时位{% elif work.slot.manual %} 手动排期{% endif %}{% else %}候排{% endif %}</small></span>
+      <input type="radio" name="chosen" data-revision="{{ work.schedule_revision }}" value="{{ work.pk }}"><span><strong>{{ work.title }}</strong>
+      <small>{{ work.author.name }} · {{ work.queue_time|date:"Y-m-d H:i:s" }} · {% if work.held %}{% include "parts/status.html" %}{% elif work.slot %}{{ work.slot.day|date:"Y-m-d" }}{% if work.slot.day < today %} 过期待核实{% endif %}{% if work.slot.temporary %} 临时位{% elif work.slot.manual %} 手动排期{% endif %}{% else %}候排{% endif %}</small></span>
      </label>{% endfor %}<p class="muted" id="pick-empty" hidden>暂无符合条件的同栏目稿件。</p>
    </div>
  </div>
@@ -25,7 +26,8 @@
   <button type="button" class="button small" data-minutes="720">12 小时</button>
   <button type="button" class="button small" data-minutes="1440">1 天</button>
   <button type="button" class="button small" data-minutes="4320">3 天</button>
-  <label>时长（分钟）<input name="minutes" type="number" min="1" max="5256000" value="{{ config.cooldown_minutes|default:1440 }}"></label>
+  <label>时长<input name="minutes" type="number" min="1" max="5256000" value="{{ config.cooldown_minutes|default:1440 }}"></label>
+  <label>单位<select id="cooldown-unit"><option value="1">分钟</option><option value="60">小时</option><option value="1440">天</option></select></label>
  </div>
  <label data-show="reset cool">或指定恢复时间（北京时间）<input name="until" type="datetime-local"></label>
  <label class="check" data-show="settings"><input type="checkbox" name="sync" value="1">同步重设当前所有临时撤稿的冷却时间</label>

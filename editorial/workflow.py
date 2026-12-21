@@ -141,8 +141,7 @@ def apply_slots(slots, planned):
 
 def refresh_channel(channel, system, actor=None):
     today = timezone.localdate()
-    # A manually added date is an exception to the weekly rule. A manually
-    # placed manuscript on a regular date still follows the weekly rule.
+    # Explicit placements, held gaps and exceptional dates survive frequency edits.
     valid_days = set(channel.weekdays)
     regular = Slot.objects.filter(channel=channel, day__gte=today, extra=False, temporary=False, vacancy="", manual=False).exclude(
         manuscript__state=Manuscript.State.PUBLISHED
@@ -215,6 +214,10 @@ def file_manuscript(incoming, attachment, author, channel, title, actor, system,
 
 def stock_rows(today):
     active = Manuscript.objects.filter(state__in=AVAILABLE)
+    unavailable = {r["channel_id"]: r for r in Manuscript.objects.filter(
+        state__in=("cooling", "withdrawn")).values("channel_id").annotate(
+        cooling=Count("pk", filter=Q(state="cooling")),
+        withdrawn=Count("pk", filter=Q(state="withdrawn"))).order_by()}
     grouped = active.values("channel_id").annotate(
         scheduled=Count("id", filter=Q(slot__day__gte=today)),
         free=Count("id", filter=Q(slot__isnull=True)),
@@ -231,6 +234,7 @@ def stock_rows(today):
     extras = {row["channel_id"]: row for row in Slot.objects.filter(
         day__gte=today, day__lt=today+timedelta(days=28)
     ).values("channel_id").annotate(
+        natural=Count("id", filter=Q(vacancy="", temporary=False, manuscript__isnull=True)),
         held=Count("id", filter=Q(vacancy="held")),
         skipped=Count("id", filter=Q(vacancy="skip")),
         temp_used=Count("id", filter=Q(temporary=True, manuscript__isnull=False)),
@@ -240,7 +244,7 @@ def stock_rows(today):
     for channel in Channel.objects.all():
         values = counts.get(channel.pk, dict(scheduled=0, free=0, expired=0, unready=0))
         day = vacancies.get(channel.pk)
-        result.append(dict(values, extras=extras.get(channel.pk), coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
+        result.append(dict(values, unavailable=unavailable.get(channel.pk), extras=extras.get(channel.pk), coverage=coverage.get(channel.pk), channel=channel, total=values["scheduled"] + values["free"],
                            opening={"day": day} if day else None,
                            warning=day is not None and (day - today).days < channel.alert_days))
     return result

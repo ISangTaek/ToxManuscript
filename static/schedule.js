@@ -38,6 +38,7 @@
       offset = Date.parse(state.now) - Date.now();
       const expired = [...clocks].some(el => Date.parse(el.dateTime) <= Date.parse(state.now));
       if (board ? String(state.version) === board.dataset.version && board.dataset.today === state.day : !expired) return;
+      if (!board && document.querySelector("form:focus-within, textarea, input:checked")) return;
       if (dialog?.open || document.querySelector("[data-row]:checked,form:focus-within,details[open] input:focus")) {
         const hint = dialog?.open ? document.getElementById("schedule-status") : document.getElementById("schedule-hint");
         if (hint) {
@@ -110,7 +111,7 @@
       list.className = "move-list";
       for (const change of result.changes) {
         const row = add(list, "li", change.title);
-        add(row, "small", [change.author, change.editor, change.before + " → " + change.after].join(" · "));
+        add(row, "small", [change.channel, change.author, change.editor, change.before + " → " + change.after].join(" · "));
       }
     }
     if (result.places.length) add(report, "p", result.places.join("、"));
@@ -138,6 +139,17 @@
       invalidate();
       if (!form.reportValidity()) return;
       savedData = new URLSearchParams({...params, ...Object.fromEntries(new FormData(form))});
+      if (savedData.has("minutes")) {
+        const n = Number(savedData.get("minutes")) * Number(document.getElementById("cooldown-unit").value);
+        if (!Number.isSafeInteger(n) || n < 1 || n > 5256000) {
+          status.textContent = "请输入有效时长，上限为 3650 天。";
+          return;
+        }
+        savedData.set("minutes", String(n));
+      }
+      if (params.op === "move") savedData.set("targetRevision", form.elements.target.selectedOptions[0]?.dataset.revision || "");
+      const chosen = form.querySelector("[name=chosen]:checked");
+      if (chosen && !chosen.disabled && chosen.dataset.revision) savedData.set("chosenRevision", chosen.dataset.revision);
       if (["assign","swap"].includes(params.op) && !savedData.has("chosen")) {
         status.textContent = "请先选择稿件。";
         return;
@@ -163,6 +175,10 @@
         refresh.hidden = false;
         preview.textContent = "按最新排期重新预览";
         status.textContent = result.error;
+        if (response.status === 409) {
+          for (const name of ["workRevision", "slotRevision"]) delete params[name];
+          form.querySelectorAll("[data-revision]").forEach(el => delete el.dataset.revision);
+        }
         return;
       }
       render(result);
@@ -186,14 +202,17 @@
     delete params.bulk;
     const op = params.op;
     const context = source.closest(".calendar-card,tr");
+    if (context && params.slot) params.slotRevision = context.dataset.slotVersion;
+    if (context && params.work) params.workRevision = context.dataset.workVersion;
     const notes = [];
-    if (context) notes.push(context.querySelector(".calendar-title,td a,.tag")?.textContent);
+    if (context) notes.push((context.querySelector(".calendar-title,td a") || context.querySelector(".tag"))?.textContent);
     if (source.hasAttribute("data-bulk")) {
       params.ids = [...board.querySelectorAll("[data-row]:checked")].map(x => x.value).join(",");
       if (!params.ids) { window.alert("请先勾选稿件。"); return; }
     }
     if (params.ids) notes.push("已选 " + params.ids.split(",").length + " 篇");
     if (params.day) notes.push(params.day);
+    if (op === "delete") notes.push("请在预览中核对日期和稿件，再确认删除。");
     if (op === "extend") notes.push("从原恢复时间累加");
     if (op === "reset") notes.push("从本次操作重新计时，指定时间优先");
     if (op === "pull") notes.push("原常规位将保留空缺，其他稿件日期不变。");
@@ -245,6 +264,7 @@
       filterPicks();
     }
     if (e.target.dataset.minutes) {
+      document.getElementById("cooldown-unit").value = "1";
       form.elements.minutes.value = e.target.dataset.minutes;
       form.elements.until.value = "";
       invalidate();

@@ -656,7 +656,12 @@ def history_review(request):
                     if not pending:
                         raise ValidationError("选中的稿件已被处理，请重新选择。")
                     for work in pending:
-                        transition(request, work, action)
+                        old_slot = Slot.objects.filter(manuscript=work).values_list("pk", flat=True).first()
+                transition(request, work, action)
+                if action != "credit":
+                    Manuscript.objects.filter(pk=pk).update(schedule_revision=F("schedule_revision") + 1)
+                    if old_slot:
+                        Slot.objects.filter(pk=old_slot).update(revision=F("revision") + 1)
                 if action != "credit":
                     Manuscript.objects.filter(pk=pk).update(schedule_revision=F("schedule_revision") + 1)
                     Slot.objects.filter(manuscript=work).update(revision=F("revision") + 1)
@@ -732,6 +737,7 @@ def complete_download(request, pk):
     work.published_version = current
     work.claim_key = uuid4()
     work.save()
+    Slot.objects.filter(manuscript=work).update(revision=F("revision") + 1)
     Slot.objects.filter(manuscript=work, day__gt=timezone.localdate()).update(manuscript=None, manual=False)
     system.calendar_version += 1
     system.save(update_fields=["calendar_version"])
@@ -829,6 +835,7 @@ def calendar_view(request):
         start=start, end=days[-1], prev=start - timedelta(days=7), next=start + timedelta(days=7),
         focus=focus, queue=manuscripts, channels=Channel.objects.all(),
         calendar_version=System.current().calendar_version, limit=target_limit(today),
+        config=System.current(),
         undo=scheduling.last_change(request.user),
         targets=scheduling.movement_range(today).select_related("channel", "manuscript"),
         pickable=works().filter(state__in=(Manuscript.State.PENDING, *scheduling.HELD))
@@ -891,7 +898,8 @@ def add_slot(request):
         if created or not slot.extra:
             if not created:
                 slot.extra = True
-                slot.save(update_fields=["extra"])
+                slot.revision += 1
+                slot.save(update_fields=["extra", "revision"])
             audit(request.user, "追加发布位", f"{channel.name} · {day}")
             system.calendar_version += 1
             system.save(update_fields=["calendar_version"])
@@ -1132,9 +1140,24 @@ def settings_form(request, kind, pk=None):
         try:
             with transaction.atomic():
                 system = desk_lock()
+                if pk and kind == "channels":
+                    current = Channel.objects.get(pk=pk)
+                    weekdays = sorted(form.cleaned_data["weekdays"])
+                    if weekdays != sorted(current.weekdays):
+                        protected = Slot.objects.filter(channel_id=pk, day__gte=timezone.localdate()).filter(
+                            Q(temporary=True) | Q(manual=True) | Q(extra=True) |
+                            Q(manuscript__state="published") | ~Q(vacancy=""))
+                        exceptions = [slot for slot in protected.select_related("manuscript")
+                                      if slot.day.weekday() not in weekdays]
+                        signature = scheduling.fingerprint([pk, current.weekdays, weekdays, [
+                            [s.pk, s.day, s.revision, s.manuscript_id, s.vacancy] for s in exceptions]])
+                        if exceptions and signature != request.POST.get("preserve"):
+                            return screen(request, "form.html", "编辑" + singular, kind, form=form,
+                                          exceptions=exceptions, preserve=signature,
+                                          cancel=reverse("settings_list", args=[kind]))
                 result = form.save()
                 if kind == "channels":
-                    refresh_channel(result, system)
+                    refresh_channel(result, system, request.user)
                     system.calendar_version += 1
                     system.save(update_fields=["calendar_version"])
                 audit(request.user, ("修改" if pk else "新增") + singular, str(result))
@@ -1294,5 +1317,22 @@ def audit_list(request):
             sessions.append([])
         sessions[-1].append(entry)
         group["count"] += 1
+    for group in groups.values():
+        for session in group["sessions"]:
+            batches = {}
+            for item in session:
+                if not item.detail.startswith("批次 #"):
+                    continue
+                batch = item.detail.split(" · ", 1)[0]
+                head = batches.setdefault(batch, item)
+                if head is item:
+                    head.batch_items = []
+                    head.batch = batch
+                else:
+                    item.folded = True
+                if item.manuscript_id:
+                    head.batch_items.append(item)
+                else:
+                    head.batch_summary = item.detail
     return screen(request, "audit.html", "操作记录", "audit", groups=groups.values(), page=page, actors=Account.objects.all(),
                   actions=Audit.objects.order_by("action").values_list("action",flat=True).distinct())

@@ -19,12 +19,16 @@
       </summary>
       <div class="table-wrap"><table>
         <thead><tr><th>时间</th><th>操作</th><th>记录</th></tr></thead>
-        <tbody>{% for item in session %}
+        <tbody>{% for item in session %}{% if not item.folded %}
         <tr><td>{{ item.at|date:"m-d H:i:s" }}</td><td>{{ item.action }}</td><td>
+          {% if item.batch_items %}
+          <details class="audit-batch"><summary>{{ item.batch_summary|default:item.batch }} · 展开 {{ item.batch_items|length }} 篇变动</summary>
+          {% for row in item.batch_items %}<p><a href="{% url 'manuscript' row.manuscript_id %}">{{ row.manuscript.title }}</a><small class="multiline">{{ row.detail }}</small></p>{% endfor %}
+          </details>{% else %}
           {% if item.manuscript %}<a href="{% url 'manuscript' item.manuscript_id %}">{{ item.manuscript.title }}</a>{% endif %}
           {% if item.detail %}<small class="multiline">{{ item.detail }}</small>{% endif %}
-        </td></tr>
-        {% endfor %}</tbody>
+        {% endif %}</td></tr>
+        {% endif %}{% endfor %}</tbody>
       </table></div>
     </details>
     {% endfor %}

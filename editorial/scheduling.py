@@ -263,6 +263,19 @@ class Board:
             else:
                 self.refill(slot.channel_id)
 
+    def verify_selection(self, data):
+        for field, rows, version in (
+            ("slot", self.slots, "revision"), ("target", self.slots, "revision"),
+            ("work", self.works, "schedule_revision"), ("chosen", self.works, "schedule_revision"),
+        ):
+            if data.get(field) and data.get(field + "Revision"):
+                obj = rows.get(int(data[field]))
+                if not obj or str(getattr(obj, version)) != data[field + "Revision"]:
+                    raise Conflict(conflict_message(data))
+        if data.get("work") and data.get("slot"):
+            if self.slots[int(data["slot"])].manuscript_id != int(data["work"]):
+                raise Conflict("原稿件已换位，请刷新后选择。")
+
     def apply(self, data):
         op = data["op"]
         if op == "undo":
@@ -317,7 +330,9 @@ class Board:
     def undo(self, data):
         change = last_change(self.actor)
         require(change and str(change.pk) == str(data["batch"]), "可撤销的操作已变化，请刷新。")
-        if change.action == "settings" and not self.actor.can_manage:
+        if (change.action == "settings" or
+                (change.action in ("extend", "reset", "cool") and len(change.after["works"]) > 1)
+                ) and not self.actor.can_manage:
             raise PermissionDenied
         for group, entries in change.after.items():
             for key, expected in entries.items():
@@ -331,8 +346,7 @@ class Board:
                 continue
             slot = self.slots.setdefault(sid, Slot(pk=sid, revision=prior["revision"] + 1))
             restore_record(slot, prior, "revision")
-            require(slot.day >= self.today or change.at.date() == self.now.date()
-                    or not slot.manuscript_id, "原目标日期已过，请从过期区重新安排。")
+            require(slot.day >= self.today or timezone.localdate(change.at) == self.today, "原目标日期已过，请从过期区重新安排。")
         for key, prior in change.before["works"].items():
             work = self.works[int(key)]
             if prior["state"] == State.PUBLISHED:
@@ -380,10 +394,16 @@ class Board:
             before = self.previous.get(work.pk, State(old["state"]).label)
             slot = self.slot_for(work)
             target = display_slot(slot) if slot else work.get_state_display()
+            if old["resume_at"]:
+                before += " 至 " + fmt(datetime.fromisoformat(old["resume_at"]))
             if work.resume_at:
                 target += " 至 " + fmt(work.resume_at)
+            editor_id = work.editor_id or old["editor_id"]
+            editor = Account.objects.filter(pk=editor_id).first() if editor_id and not work.editor_id else work.editor
             changes.append(dict(id=work.pk, title=work.title, author=work.author.name,
-                                editor=work.editor.label if work.editor_id else "未认领",
+                                channel=self.channels[work.channel_id].name, original=State(old["state"]).label,
+                                state=work.get_state_display(),
+                                editor=editor.label if editor else "未认领",
                                 before=before, after=target))
         places = []
         for key in sorted(self.new["slots"]):
@@ -392,14 +412,14 @@ class Board:
             item = before or after
             channel = self.channels[item["channel_id"]]
             channels.add(channel.pk)
-            if before and after and before["manual"] and not after["manual"]:
+            if after and after["vacancy"]:
+                label = self.slots[int(key)].get_vacancy_display()
+            elif before and after and before["manual"] and not after["manual"]:
                 label = "解除固定"
             elif not after:
                 label = "删除临时位"
             elif not before:
                 label = "增设临时位"
-            elif after["vacancy"]:
-                label = self.slots[int(key)].get_vacancy_display()
             elif after["manual"]:
                 label = "手动排期"
             elif not after["manuscript_id"]:
@@ -444,12 +464,15 @@ class Board:
             self.undoing.undone = True
             self.undoing.save(update_fields=["undone"])
         notes = "、".join(result["places"])
-        batch = f"批次 #{change.pk} · {result['note']}"
+        batch = f"批次 #{change.pk}"
+        if result["note"]:
+            batch += " · " + result["note"]
         Audit.objects.create(actor=self.actor, action=LABELS[op],
-                             detail=f"{batch} · 影响 {len(works)} 篇 · {notes}")
+                             detail=f"{batch} · 影响 {len(works)} 篇" + (f" · {notes}" if notes else ""))
         Audit.objects.bulk_create([
             Audit(actor=self.actor, action=LABELS[op], manuscript_id=row["id"],
-                  detail=f"{batch} · {row['before']} → {row['after']}") for row in result["changes"]
+                  detail=(f"{batch} · {row['channel']} · {row['before']} → {row['after']} "
+                          f"· {row['original']} → {row['state']}")) for row in result["changes"]
         ])
 
 
@@ -465,7 +488,10 @@ def conflict_message(data):
         if ((key and str(key) in record_row.after["works"])
                 or str(data.get("slot") or data.get("target")) in record_row.after["slots"]):
             actor = record_row.actor.label if record_row.actor else "系统"
-            return f"{actor} 于 {fmt(record_row.at)} 执行了「{LABELS[record_row.action]}」。请按最新排期重新预览。"
+            move = next((item for item in record_row.result.get("changes", [])
+                         if str(item["id"]) == str(key)), None)
+            detail = f"{move['title']} · {move['before']} → {move['after']}。" if move else ""
+            return f"{actor} 于 {fmt(record_row.at)} 执行了「{LABELS[record_row.action]}」。{detail}请核对最新排期。"
     return "相关稿件、库存或发布位已发生变化，请重新预览。"
 
 
@@ -495,6 +521,7 @@ def run(actor, data, ticket=None):
     now = datetime.fromisoformat(proof["now"])
     board = Board(actor, system, now)
     try:
+        board.verify_selection(data)
         board.apply(data)
         changed = board.difference()
     except (KeyError, ValidationError):
@@ -502,10 +529,31 @@ def run(actor, data, ticket=None):
             raise Conflict(conflict_message(data))
         raise
     result = board.summary(op)
-    current = fingerprint([board.old, board.new, result])
+    rule_ids = {item["channel_id"] for group in (board.old, board.new)
+                for kind in ("slots", "works") for item in group[kind].values() if item}
+    rules = {key: board.channels[key].weekdays for key in sorted(rule_ids)}
+    current = fingerprint([board.old, board.new, result, rules])
     if ticket:
         if not changed or current != proof["checksum"]:
             raise Conflict(conflict_message(data))
+        # Relative durations begin on confirmation, not while reading the preview.
+        committed = timezone.now()
+        if op == "pull" or (op in ("cool", "reset", "settings") and not data.get("until")):
+            for key, values in board.new["works"].items():
+                work = board.works[int(key)]
+                if op == "pull":
+                    work.withdrawn_at = committed
+                if work.resume_at:
+                    work.resume_at += committed - now
+                values.update(record(work, WORK_FIELDS))
+            result = board.summary(op)
+        if op in ("reset", "cool", "undo") and any(
+                values["resume_at"] and datetime.fromisoformat(values["resume_at"]) <= committed
+                for values in board.new["works"].values()):
+            raise Conflict("原定冷却已结束，请重新预览立即恢复后的排期。")
+        if op == "extend" and any(datetime.fromisoformat(old["resume_at"]) <= committed
+                                   for old in board.old["works"].values()):
+            raise Conflict("冷却已到期，请核对最新排期。")
         board.persist(proof["id"], op, result)
     elif changed:
         result["ticket"] = signing.dumps(dict(proof, checksum=current), salt="schedule")
