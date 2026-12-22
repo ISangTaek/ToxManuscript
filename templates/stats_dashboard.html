@@ -1,0 +1,86 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row">
+  <div><h1>推文数据统计</h1><p>微信公众平台推文的阅读表现总览，数据来自每次导入的统计表。</p></div>
+  <a class="button primary" href="{% url 'stats_upload' %}"><span aria-hidden="true">＋</span> 上传统计表</a>
+</div>
+
+<div class="stat-strip">
+  <div class="stat"><span>已统计推文</span><strong>{{ totals.count }}</strong><small>篇</small></div>
+  <div class="stat"><span>累计阅读</span><strong>{{ totals.read }}</strong><small>人</small></div>
+  <div class="stat"><span>阅读后关注</span><strong>{{ totals.follow }}</strong><small>人</small></div>
+  <div class="stat"><span>平均完读率</span><strong>{{ totals.completion|floatformat:1 }}</strong><small>%</small></div>
+</div>
+
+{% if pending_count %}
+<div class="notice warning" role="status">还有 {{ pending_count }} 篇推文待认领作者，认领后才会纳入统计。<a href="{% url 'stats_claim' %}">前往认领 →</a></div>
+{% endif %}
+
+<div class="workspace-grid">
+<div class="stack">
+  <section class="panel" id="trend">
+    <div class="panel-head"><div><h2>阅读趋势</h2><span>按统计日汇总的阅读人数</span></div><a href="{% url 'stats_report' %}">查看明细 →</a></div>
+    {% if daily %}
+    <div class="chart-bars">
+      {% for d in daily %}
+      <div class="chart-col" title="{{ d.day|date:'Y-m-d' }} · 阅读 {{ d.read }} · 关注 {{ d.follow }}">
+        <div class="chart-bar-wrap"><div class="chart-bar" style="height:{{ d.height }}%"></div></div>
+        <span class="chart-label">{{ d.label }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="chart-placeholder"><span class="chart-placeholder-mark" aria-hidden="true">▥</span><p>暂无统计数据</p><small>上传微信统计表并认领作者后，这里会显示阅读趋势</small></div>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><div><h2>最近统计</h2><span>最新入库的推文指标</span></div><a href="{% url 'stats_report' %}">全部结果 →</a></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>统计日</th><th>推文标题</th><th>作者</th><th>阅读</th><th>关注</th><th>完读率</th></tr></thead>
+        <tbody>
+          {% for item in recent %}
+          <tr>
+            <td>{{ item.stat_day|date:"m-d" }}</td>
+            <td><a class="table-title" href="{{ item.publication.url }}" rel="noreferrer" target="_blank">{{ item.publication.title }}</a></td>
+            <td>{{ item.publication.author.name }}</td>
+            <td>{{ item.read_count }}</td>
+            <td>{{ item.follow_count }}</td>
+            <td>{{ item.completion_pct|floatformat:1 }}%</td>
+          </tr>
+          {% empty %}<tr><td colspan="6" class="empty">暂无数据，点击右上角「上传统计表」开始。</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<aside class="stack">
+  <section class="panel" id="authors">
+    <div class="panel-head"><div><h2>作者阅读排行</h2><span>累计阅读人数</span></div></div>
+    {% if authors %}
+    <div class="rank-list">
+      {% for a in authors %}
+      <div class="rank-row">
+        <div class="rank-name"><span>{{ a.name }}</span><small>{{ a.count }} 篇</small></div>
+        <div class="rank-bar-wrap"><div class="rank-bar" style="width:{{ a.width }}%"></div></div>
+        <strong class="rank-value">{{ a.read }}</strong>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="chart-placeholder compact"><span class="chart-placeholder-mark" aria-hidden="true">◉</span><p>暂无作者数据</p><small>认领作者后显示排行</small></div>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>使用流程</h2></div>
+    <ol class="step-list">
+      <li><span>1</span><div><strong>上传统计表</strong><small>从微信公众平台下载的 .xls 文件</small></div></li>
+      <li><span>2</span><div><strong>认领作者</strong><small>为统计日七天前发布的推文选作者</small></div></li>
+      <li><span>3</span><div><strong>查看统计</strong><small>这里自动生成图表与排行</small></div></li>
+    </ol>
+  </section>
+</aside>
+</div>
+{% endblock %}

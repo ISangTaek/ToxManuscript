@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block content %}
+<p class="back"><a href="{% url 'stats' %}">← 返回数据总览</a></p>
 <div class="intro"><h1>数据统计 · 结果</h1><p>已完成作者认领的推文统计，完读率取微信「阅读完成率」。</p></div>
 <form method="get" class="toolbar filter">
   <label for="day">统计日</label>

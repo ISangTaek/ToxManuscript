@@ -50,7 +50,8 @@ urlpatterns = [
     path("mail/", views.mail_settings, name="mail"),
     path("mail/test/", views.mail_test, name="mail_test"),
     path("audit/", views.audit_list, name="audit"),
-    path("stats/", views.stats_upload, name="stats"),
+    path("stats/", views.stats_dashboard, name="stats"),
+    path("stats/upload/", views.stats_upload, name="stats_upload"),
     path("stats/claim/", views.stats_claim, name="stats_claim"),
     path("stats/report/", views.stats_report, name="stats_report"),
 ]

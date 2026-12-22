@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block content %}
+<p class="back"><a href="{% url 'stats' %}">← 返回数据总览</a></p>
 <div class="intro">
   <h1>数据统计 · 认领作者</h1>
   <p>统计日 {{ day|date:"Y-m-d" }} · 对应 {{ target_day|date:"Y-m-d" }} 发布的文章。作者留空即视为非投稿，不纳入统计。</p>
@@ -34,7 +35,7 @@
   </div>
   <div class="card-body toolbar">
     <button class="button primary" type="submit" {% if not items %}disabled{% endif %}>保存认领</button>
-    <a class="button" href="{% url 'stats' %}">重新上传</a>
+    <a class="button" href="{% url 'stats_upload' %}">重新上传</a>
     <a class="button" href="{% url 'stats_report' %}">查看统计结果</a>
   </div>
 </form>

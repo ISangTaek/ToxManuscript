@@ -1340,6 +1340,52 @@ def audit_list(request):
 
 
 @access("chief")
+def stats_dashboard(request):
+    """数据统计总览：概览指标、阅读趋势、作者排行与最近列表；无数据时展示占位引导。
+
+    只统计已认领作者的推文，避免非投稿推文拉高均值；柱状图高度 / 条形图宽度在
+    服务端按比例算好，模板用纯 CSS 渲染，不依赖外部图表库。
+    """
+    rows = list(ArticleStat.objects.select_related("publication", "publication__author")
+                .exclude(publication__author__isnull=True).order_by("stat_day", "pk"))
+    pending_count = ArticleStat.objects.filter(publication__author__isnull=True).count()
+    totals = {
+        "count": len(rows),
+        "read": sum(r.read_count for r in rows),
+        "follow": sum(r.follow_count for r in rows),
+        "completion": (sum(r.read_completion for r in rows) / len(rows) * 100) if rows else 0,
+    }
+    by_day = {}
+    for r in rows:
+        bucket = by_day.setdefault(r.stat_day, {"read": 0, "follow": 0, "count": 0})
+        bucket["read"] += r.read_count
+        bucket["follow"] += r.follow_count
+        bucket["count"] += 1
+    daily = [{"day": day, **by_day[day]} for day in sorted(by_day)][-12:]
+    max_read = max((d["read"] for d in daily), default=0) or 1
+    for d in daily:
+        d["label"] = d["day"].strftime("%m-%d")
+        d["height"] = round(d["read"] / max_read * 100, 1)
+    by_author = {}
+    for r in rows:
+        name = r.publication.author.name
+        bucket = by_author.setdefault(name, {"read": 0, "follow": 0, "count": 0})
+        bucket["read"] += r.read_count
+        bucket["follow"] += r.follow_count
+        bucket["count"] += 1
+    authors = sorted(({"name": n, **by_author[n]} for n in by_author), key=lambda x: -x["read"])
+    max_author = max((a["read"] for a in authors), default=0) or 1
+    for a in authors:
+        a["width"] = round(a["read"] / max_author * 100, 1)
+    recent = list(reversed(rows))[:10]
+    for r in recent:
+        r.completion_pct = r.read_completion * 100
+    return screen(request, "stats_dashboard.html", "推文数据统计", "stats",
+                  totals=totals, daily=daily, authors=authors, recent=recent,
+                  pending_count=pending_count, has_data=bool(rows))
+
+
+@access("chief")
 def stats_upload(request):
     """上传微信统计表：解析 xls，按「统计日−7天」筛出目标文章并写入快照，再转去认领作者。
 
