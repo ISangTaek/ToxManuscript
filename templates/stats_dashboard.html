@@ -11,10 +11,6 @@
   <div class="stat"><span>平均完读率</span><strong>{{ totals.completion|floatformat:1 }}</strong><small>%</small></div>
 </div>
 
-{% if pending_count %}
-<div class="notice warning" role="status">还有 {{ pending_count }} 篇推文待认领作者，认领后才会纳入统计。<a href="{% url 'stats_claim' %}">前往认领 →</a></div>
-{% endif %}
-
 <div class="workspace-grid">
 <div class="stack">
   <section class="panel" id="trend">
@@ -71,15 +67,6 @@
     {% else %}
     <div class="chart-placeholder compact"><span class="chart-placeholder-mark" aria-hidden="true">◉</span><p>暂无作者数据</p><small>认领作者后显示排行</small></div>
     {% endif %}
-  </section>
-
-  <section class="panel">
-    <div class="panel-head"><h2>使用流程</h2></div>
-    <ol class="step-list">
-      <li><span>1</span><div><strong>上传统计表</strong><small>从微信公众平台下载的 .xls 文件</small></div></li>
-      <li><span>2</span><div><strong>认领作者</strong><small>为统计日七天前发布的推文选作者</small></div></li>
-      <li><span>3</span><div><strong>查看统计</strong><small>这里自动生成图表与排行</small></div></li>
-    </ol>
   </section>
 </aside>
 </div>

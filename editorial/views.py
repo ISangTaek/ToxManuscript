@@ -1348,7 +1348,6 @@ def stats_dashboard(request):
     """
     rows = list(ArticleStat.objects.select_related("publication", "publication__author")
                 .exclude(publication__author__isnull=True).order_by("stat_day", "pk"))
-    pending_count = ArticleStat.objects.filter(publication__author__isnull=True).count()
     totals = {
         "count": len(rows),
         "read": sum(r.read_count for r in rows),
@@ -1382,7 +1381,7 @@ def stats_dashboard(request):
         r.completion_pct = r.read_completion * 100
     return screen(request, "stats_dashboard.html", "推文数据统计", "stats",
                   totals=totals, daily=daily, authors=authors, recent=recent,
-                  pending_count=pending_count, has_data=bool(rows))
+                  has_data=bool(rows))
 
 
 @access("chief")
