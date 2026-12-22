@@ -1341,6 +1341,13 @@ def audit_list(request):
 
 @access("chief")
 def stats_upload(request):
+    """上传微信统计表：解析 xls，按「统计日−7天」筛出目标文章并写入快照，再转去认领作者。
+
+    - GET  显示上传表单（文件 + 统计日，默认今天）。
+    - POST 解析表格 → 以 sn 为键 upsert Publication（同步正式标题/URL/发表时间）
+          → 写入 ArticleStat（同统计日重复上传覆盖，不累加）→ 跳转认领页。
+    统计日可由用户指定，补传漏传的那天时填对应日期即可。
+    """
     if request.method == "POST":
         form = forms.StatsUploadForm(request.POST, request.FILES)
         if form.is_valid():
@@ -1375,6 +1382,12 @@ def stats_upload(request):
 
 @access("chief")
 def stats_claim(request):
+    """为指定统计日的推文认领作者，把「正式推文 ↔ 作者」关系沉淀到 Publication。
+
+    - GET  列出该统计日的推文，作者下拉按作者表生成，候选稿件按目标发表日推荐。
+    - POST 批量写回 author / claimed_by / claimed_at 及关联稿件；作者留空即视为
+           非投稿推文，不写入作者，统计时天然被过滤。认领一次后同 sn 自动带出。
+    """
     day = date_value(request.GET.get("day")) or timezone.localdate()
     items = list(ArticleStat.objects.filter(stat_day=day).select_related("publication", "publication__author")
                  .prefetch_related("publication__manuscripts").order_by("-publication__published_at", "-pk"))
@@ -1411,6 +1424,11 @@ def stats_claim(request):
 
 @access("chief")
 def stats_report(request):
+    """展示统计结果：按统计日 / 作者筛选，汇总篇数、阅读、关注与平均完读率。
+
+    仅统计已认领作者的推文（排除 author 为空的非投稿推文），避免运营类推文拉高均值。
+    完读率以百分比展示；带 export 参数时导出 CSV。
+    """
     items = ArticleStat.objects.select_related("publication", "publication__author").exclude(publication__author__isnull=True)
     day = date_value(request.GET.get("day"))
     author_pk = request.GET.get("author", "").strip()
