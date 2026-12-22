@@ -395,3 +395,42 @@ class System(models.Model):
     @classmethod
     def current(cls):
         return cls.objects.get_or_create(pk=1)[0]
+
+
+class Publication(models.Model):
+    """公众号推文档案：以微信文章 sn 为唯一身份，承接系统外产生的正式标题。"""
+    sn = models.CharField(max_length=32, unique=True)
+    mid = models.CharField(max_length=32, blank=True)
+    idx = models.PositiveSmallIntegerField(default=1)
+    title = models.CharField(max_length=250)
+    url = models.TextField(blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    author = models.ForeignKey(Author, null=True, blank=True, on_delete=models.PROTECT,
+                               related_name="publications")
+    manuscripts = models.ManyToManyField(Manuscript, blank=True, related_name="publications")
+    claimed_by = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-published_at", "-pk"]
+
+    def __str__(self):
+        return self.title
+
+
+class ArticleStat(models.Model):
+    """推文在某个统计日的指标快照。"""
+    publication = models.ForeignKey(Publication, on_delete=models.CASCADE, related_name="stats")
+    stat_day = models.DateField()
+    read_count = models.PositiveIntegerField(default=0)
+    share_count = models.PositiveIntegerField(default=0)
+    follow_count = models.PositiveIntegerField(default=0)
+    deliver_count = models.PositiveIntegerField(default=0)
+    read_completion = models.FloatField(default=0)
+
+    class Meta:
+        ordering = ["-stat_day", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["publication", "stat_day"], name="unique_publication_stat_day"),
+        ]

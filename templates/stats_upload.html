@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><h1>数据统计 · 上传</h1><p>上传从微信公众平台下载的数据统计表，系统提取统计日七天前发布的文章。</p></div>
+<form method="post" enctype="multipart/form-data" class="panel settings-edit">
+  <div class="card-body fields">{% csrf_token %}{{ form }}
+    <div class="toolbar">
+      <button class="button primary" type="submit">上传并解析</button>
+      <a class="button" href="{% url 'stats_report' %}">查看已入库统计</a>
+    </div>
+  </div>
+</form>
+{% endblock %}

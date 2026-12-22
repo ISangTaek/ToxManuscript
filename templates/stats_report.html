@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro"><h1>数据统计 · 结果</h1><p>已完成作者认领的推文统计，完读率取微信「阅读完成率」。</p></div>
+<form method="get" class="toolbar filter">
+  <label for="day">统计日</label>
+  <select id="day" name="day">
+    <option value="">全部</option>
+    {% for d in days %}<option value="{{ d|date:'Y-m-d' }}" {% if day and d|date:'Y-m-d' == day|date:'Y-m-d' %}selected{% endif %}>{{ d|date:"Y-m-d" }}</option>{% endfor %}
+  </select>
+  <label for="author">作者</label>
+  <select id="author" name="author">
+    <option value="">全部作者</option>
+    {% for a in authors %}<option value="{{ a.pk }}" {% if a.pk|stringformat:'s' == author_pk %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+  </select>
+  <button class="button primary">筛选</button>
+  <a class="button" href="{% url 'stats_report' %}">清除</a>
+  <a class="button" href="?export=1{% if day %}&day={{ day|date:'Y-m-d' }}{% endif %}{% if author_pk %}&author={{ author_pk }}{% endif %}">导出 CSV</a>
+</form>
+<div class="panel-head" aria-label="统计汇总">
+  <span>共 {{ totals.count }} 篇 · 阅读 {{ totals.read }} · 阅读后关注 {{ totals.follow }}</span>
+  <span>平均完读率 {{ totals.completion|floatformat:1 }}%</span>
+</div>
+<section class="panel table-wrap">
+  <table>
+    <thead><tr><th>统计日</th><th>推文标题</th><th>作者</th><th>发表时间</th><th>阅读人数</th><th>阅读后关注</th><th>完读率</th></tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td>{{ item.stat_day|date:"Y-m-d" }}</td>
+        <td><a class="table-title" href="{{ item.publication.url }}" rel="noreferrer" target="_blank">{{ item.publication.title }}</a></td>
+        <td>{{ item.publication.author.name }}</td>
+        <td>{{ item.publication.published_at|date:"m-d H:i"|default:"—" }}</td>
+        <td>{{ item.read_count }}</td>
+        <td>{{ item.follow_count }}</td>
+        <td>{{ item.completion_pct|floatformat:1 }}%</td>
+      </tr>
+      {% empty %}<tr><td colspan="7" class="empty">暂无已认领作者的统计数据。</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

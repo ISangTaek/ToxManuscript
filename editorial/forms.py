@@ -6,6 +6,14 @@ from .models import Account, Announcement, Author, AuthorEmail, AuthorGroup, Cam
 from .workflow import round_end
 
 
+class StatsUploadForm(forms.Form):
+    file = forms.FileField(label="数据统计表（.xls）")
+    stat_day = forms.DateField(
+        label="统计日", widget=forms.DateInput(attrs={"type": "date"}),
+        help_text="从微信下载表格的日期；系统统计该日七天前发布的文章。补传时填实际漏传的那一天。",
+    )
+
+
 class AnnouncementForm(forms.ModelForm):
     class RecipientsField(forms.ModelMultipleChoiceField):
         def label_from_instance(self, account):
