@@ -1,9 +1,35 @@
 from django import forms
+from django.utils import timezone
 from django.contrib.auth import password_validation
 from django.db import transaction
 
 from .models import Account, Announcement, Author, AuthorEmail, AuthorGroup, Campaign, Channel, DAY_NAMES, System
 from .workflow import round_end
+
+
+class StatsUploadForm(forms.Form):
+    auto_match = forms.BooleanField(label="上传时自动匹配", required=False, initial=True)
+    file = forms.FileField(label="数据统计表（.xls）")
+    period = forms.ChoiceField(choices=[("past","上传往日统计结果"),("today","上传当日统计结果")], required=False)
+    stat_day = forms.DateField(label="统计日期",required=False,
+        widget=forms.DateInput(attrs={"type":"date"},format="%Y-%m-%d"))
+
+    def clean_stat_day(self):
+        today=timezone.localdate()
+        if self.cleaned_data.get("period")=="today":
+            return today
+        day=self.cleaned_data.get("stat_day")
+        if not day or not 2012<=day.year or day>today:
+            raise forms.ValidationError("请选择有效统计日期，不能晚于今天。")
+        if self.cleaned_data.get("period")=="past" and day>=today:
+            raise forms.ValidationError("往日统计请选择今天之前的日期。")
+        return day
+
+    def clean_file(self):
+        uploaded = self.cleaned_data["file"]
+        if not uploaded.name.lower().endswith(".xls") or uploaded.size > 5*1024*1024:
+            raise forms.ValidationError("请上传 5 MB 以内的 .xls 文件。")
+        return uploaded
 
 
 class AnnouncementForm(forms.ModelForm):

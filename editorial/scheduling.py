@@ -400,7 +400,7 @@ class Board:
                 target += " 至 " + fmt(work.resume_at)
             editor_id = work.editor_id or old["editor_id"]
             editor = Account.objects.filter(pk=editor_id).first() if editor_id and not work.editor_id else work.editor
-            changes.append(dict(id=work.pk, title=work.title, author=work.author.name,
+            changes.append(dict(id=work.pk, title=work.display_title, author=work.author.name,
                                 channel=self.channels[work.channel_id].name, original=State(old["state"]).label,
                                 state=work.get_state_display(),
                                 editor=editor.label if editor else "未认领",

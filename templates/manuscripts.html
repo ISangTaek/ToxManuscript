@@ -11,6 +11,8 @@
     </p>{% endif %}
   </div>
   <div class="toolbar">
+    <form method="post" action="{% url 'title_tools' %}">{% csrf_token %}
+    <button class="button" name="action" value="extract" title="检查全部稿件中未提取及提取失败的版本，保留人工确认结果">一键提取正文标题</button></form>
     <a class="button" href="{% url 'history_review' %}">历史存稿盘点 →</a>
     <form method="post" action="{% url 'manuscript_inventory' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}">
       {% csrf_token %}
@@ -35,7 +37,12 @@
   <form method="dialog"><button class="button primary" disabled>返回稿件库</button></form>
 </dialog>
 {% endif %}
+<form class="toolbar" method="post" action="{% url 'title_tools' %}">{% csrf_token %}
+<label class="check"><input type="checkbox" name="enabled" value="1" {% if config.auto_titles %}checked{% endif %}>收件时自动提取正文标题</label>
+<button class="button small" name="action" value="settings">保存设置</button>
+</form>
 <form method="get" class="toolbar filter">
+<label class="check"><input name="titles" type="checkbox" value="1" {% if request.GET.titles %}checked{% endif %}>待核对标题</label>
 <label class="sr-only" for="query">标题或作者</label><input id="query" name="q" placeholder="搜索标题或作者" value="{{ query }}">
 <label class="sr-only" for="category">栏目</label><select id="category" name="channel"><option value="">全部栏目</option>{% for item in channels %}<option value="{{ item.pk }}" {% if item.pk|stringformat:"s" == category %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select>
 <label class="sr-only" for="state">稿件状态</label><select id="state" name="state"><option value="">全部状态</option><option value="unfiled" {% if state == 'unfiled' %}selected{% endif %}>待分拣</option>{% for key,label in choices %}<option value="{{ key }}" {% if key == state %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
@@ -43,7 +50,7 @@
 <label class="check"><input type="checkbox" name="mine" value="1" {% if request.GET.mine %}checked{% endif %}> 我的稿件</label><button class="button primary">筛选</button><a class="button" href="{% url 'manuscripts' %}">清除</a></form>
 {% if state != 'unfiled' %}
 <section class="panel table-wrap"><div class="panel-head"><h2>已登记稿件</h2></div><table><thead><tr><th>稿件</th><th>作者 / 编辑</th><th>状态</th><th>发布日</th></tr></thead><tbody>
-{% for work in items %}<tr><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><small>{{ work.channel.name }} · 收于 {{ work.first_received|date:"m-d H:i" }}</small></td><td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td><td>{% include "parts/status.html" %}</td><td>{% if work.published_at %}{{ work.published_at|date:"m-d" }}{% elif work.slot %}{{ work.slot.day|date:"m-d" }}{% else %}—{% endif %}</td></tr>
+{% for work in items %}<tr><td><a class="table-title" href="{% url 'manuscript' work.pk %}">{{ work.display_title }}</a>{% include 'parts/title_info.html' %}<small>{{ work.channel.name }} · 收于 {{ work.first_received|date:"m-d H:i" }}</small></td><td>{{ work.author.name }}<small>{{ work.editor.label|default:"未认领" }}</small></td><td>{% include "parts/status.html" %}</td><td>{% if work.published_at %}{{ work.published_at|date:"m-d" }}{% elif work.slot %}{{ work.slot.day|date:"m-d" }}{% else %}—{% endif %}</td></tr>
 {% empty %}<tr><td class="empty" colspan="4">没有符合条件的稿件。</td></tr>{% endfor %}</tbody></table></section>
 {% endif %}
 {% include "parts/pager.html" with page=items %}

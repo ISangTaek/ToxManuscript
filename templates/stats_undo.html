@@ -1,0 +1,7 @@
+{% extends "stats_layout.html" %}{% block stats %}
+<section class="panel card-body stack"><h2>确认撤销导入 · #{{ batch.pk }}</h2>
+<strong>{{ batch.archive_name }}</strong><p>原文件 {{ batch.filename }} · {{ batch.actor.label }} 于 {{ batch.imported_at|date:"Y-m-d H:i" }} 上传</p>
+<p>将移除本批新增的 {{ removed }} 条统计快照，恢复同日覆盖前的 {{ restored }} 条记录。其他统计日不受影响。</p>
+<p>没有其他快照的推文会退出统计和匹配列表。重新导入相同推文后，保留原有作者与原稿关联。撤销记录和已归档文件仍可查看。</p>
+<form method="post" class="toolbar">{% csrf_token %}<a class="button" href="{% url 'stats_history' %}?day={{ batch.day|date:'Y-m-d' }}">取消</a><button class="button primary" name="confirm" value="{{ batch.pk }}">确认撤销此批次</button></form></section>
+{% endblock %}

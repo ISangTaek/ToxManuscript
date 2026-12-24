@@ -3,6 +3,7 @@
   <div><h1>系统管理</h1><p>{{ user.label }} · {{ user.get_role_display }}</p></div>
   {% if user.is_admin %}<a class="button primary" href="{% url 'settings_new' 'accounts' %}">＋ 开设账号</a>{% endif %}
 </div>
+{% if user.can_upload_stats %}<div class="notice"><strong>推文统计</strong>　{% if stats_today %}今日已上传 · {{ stats_today.actor.label }} {{ stats_today.imported_at|date:"H:i" }} · 七日命中 {{ stats_today.summary.seven }} 篇{% else %}今日尚未上传　<a href="{% url 'stats_upload' %}">上传统计表</a>{% endif %}　<a href="{% url 'stats_claim' %}">待匹配 {{ stats_pending }} 篇</a>　<a href="{% url 'stats' %}">查看统计 →</a></div>{% endif %}
 {% if user.is_admin %}
 <div class="stat-strip triple">
 <a href="{% url 'settings_list' 'accounts' %}" class="stat"><span>启用账号</span><strong>{{ accounts }}</strong><small>个</small></a>
@@ -15,7 +16,7 @@
 <section class="panel">
 <div class="panel-head"><div><h2>今日编务</h2><span>{{ slots|length }} 个发布位 · {{ todo }} 项待处理</span></div><a href="{% url 'editor_dashboard' %}">查看今日 →</a></div>
 {% for slot in slots %}{% with work=slot.manuscript %}
-<a class="compact-work" href="{% if work %}{% url 'manuscript' work.pk %}{% else %}{% url 'calendar' %}{% endif %}"><span><strong>{{ work.title|default:slot.channel.name }}</strong><small>{{ slot.channel.name }}{% if slot.temporary %} · 临时{% endif %} · {{ work.editor.label|default:"未认领" }}</small></span>{% if work %}{% include "parts/status.html" %}{% else %}<span class="pill red">{% if slot.vacancy == "held" %}本期空缺{% else %}缺稿{% endif %}</span>{% endif %}</a>
+<a class="compact-work" href="{% if work %}{% url 'manuscript' work.pk %}{% else %}{% url 'calendar' %}{% endif %}"><span><strong>{{ work.display_title|default:slot.channel.name }}</strong><small>{{ slot.channel.name }}{% if slot.temporary %} · 临时{% endif %} · {{ work.editor.label|default:"未认领" }}</small></span>{% if work %}{% include "parts/status.html" %}{% else %}<span class="pill red">{% if slot.vacancy == "held" %}本期空缺{% else %}缺稿{% endif %}</span>{% endif %}</a>
 {% include "parts/daily_actions.html" with can_download=slot.allow_claim %}{% endwith %}{% empty %}<p class="empty">今天没有发布计划。</p>{% endfor %}
 <div class="toolbar card-body"><a class="button small" href="{% url 'manuscripts' %}?mine=1">我的稿件 {{ mine }}</a><a class="button small" href="{% url 'inbox' %}">待分拣 {{ pending_mail_count }}{% if issues %} · 异常 {{ issues }}{% endif %}</a><a class="button small" href="{% url 'manuscripts' %}?state=review">待盘点 {{ pending_review_count }}</a></div>
 </section>

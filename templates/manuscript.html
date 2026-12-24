@@ -1,8 +1,28 @@
 {% extends "base.html" %}{% block content %}
-<div class="intro">{% if work.held %}<a class="back" href="{% url 'withdrawals' %}">← 撤稿管理</a>{% elif work.state == 'published' %}<a class="back" href="{% url 'published_manuscripts' %}">← 已发表</a>{% else %}<a class="back" href="{% url 'manuscripts' %}">← 稿件库</a>{% endif %}<h1>{{ work.title }}</h1><p>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.first_received|date:"Y-m-d H:i" }}</p></div>
+<div class="intro">{% if work.held %}<a class="back" href="{% url 'withdrawals' %}">← 撤稿管理</a>{% elif work.state == 'published' %}<a class="back" href="{% url 'published_manuscripts' %}">← 已发表</a>{% else %}<a class="back" href="{% url 'manuscripts' %}">← 稿件库</a>{% endif %}<h1>{{ work.display_title }}</h1><p>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.first_received|date:"Y-m-d H:i" }}</p></div>
 <div class="workspace-grid detail-grid"><div class="stack">
 <section class="panel"><div class="panel-head"><h2>稿件版本</h2>{% include "parts/status.html" %}</div><div class="card-body">
-{% for version in work.versions.all %}<div class="file-row"><span><strong>第 {{ version.number }} 版</strong>{% if forloop.first %} · 当前稿{% endif %}<small>{{ version.attachment.name }} · {{ version.attachment.incoming.received|date:"m-d H:i" }}</small><a href="{% url 'triage' version.attachment.incoming_id %}">查看原邮件与配图</a></span></div>{% endfor %}
+<p>登记标题 · {{ work.title }}</p>
+<p>正式发表标题 · {{ work.formal_title|default:"尚未关联" }}</p>
+{% for version in work.versions.all %}<div class="file-row"><span><strong>第 {{ version.number }} 版</strong>{% if version.pk == title_version.pk %} · 当前展示{% endif %}<small>{{ version.attachment.name }} · {{ version.attachment.incoming.received|date:"m-d H:i" }}</small><a href="{% url 'triage' version.attachment.incoming_id %}">查看原邮件与配图</a></span></div>
+<details class="word-heading" {% if version.pk == title_version.pk %}open{% endif %}><summary>正文标题 · {{ version.get_title_state_display }}</summary>
+<p><strong>{{ version.body_title|default:"未提取到正文标题" }}</strong></p>
+<p class="muted">正文署名 · {{ version.byline|default:"未识别" }}　系统作者 · {{ work.author.name }}（{{ work.author.pen }}）</p>
+<p class="{% if version.title_state == 'review' or version.title_state == 'failed' %}accent{% else %}muted{% endif %}">{{ version.title_note }}</p>
+<form class="toolbar" method="post" action="{% url 'title_edit' version.pk %}">{% csrf_token %}
+<input type="hidden" name="revision" value="{{ version.title_revision }}">
+{% if version.title_state != 'manual' %}
+<button class="button small" name="action" value="extract">重新提取标题</button>
+{% if version.body_title %}<button class="button small" name="action" value="confirm">确认标题</button>{% endif %}
+{% else %}<small>人工标题已保护</small>{% endif %}
+</form>
+<details><summary>修改正文标题</summary>
+<form method="post" class="fields" action="{% url 'title_edit' version.pk %}">{% csrf_token %}
+<input type="hidden" name="revision" value="{{ version.title_revision }}">
+<label>正文标题<textarea maxlength="400" name="title" required rows="3">{{ version.body_title }}</textarea></label>
+<small>只修改本版标题，不改变 Word 原件、署名和已认领记录。</small>
+<button class="button small" name="action" value="edit">保存并保护标题</button>
+</form></details></details>{% endfor %}
 {% if published_attachment %}<div class="toolbar"><a class="button primary" href="{% url 'published_word' work.pk %}">下载 Word</a></div>{% endif %}
 <details class="excerpt word-preview"><summary>Word 正文预览</summary>
 {% if word_body %}<div class="word-body">{{ word_body }}</div>
@@ -43,7 +63,7 @@
 {% if work.state == 'working' %}{% if work.editor_id == user.pk or user.can_manage %}<form method="post" class="toolbar">{% csrf_token %}<button class="button" name="action" value="release">退回待排版</button></form>{% endif %}{% endif %}
 {% if work.state == 'pending' or work.state == 'working' or work.state == 'review' %}
 <details><summary>退回大修</summary><form method="post" class="fields section-gap">{% csrf_token %}<label>修改意见<textarea name="note" rows="3" required></textarea></label><button class="button danger" name="action" value="revise">确认退回大修</button></form></details>{% endif %}
-{% if work.held %}<div><strong>{{ work.get_state_display }}</strong><p>{{ work.withdraw_reason }}</p><a href="{% url 'withdrawals' %}?q={{ work.title|urlencode }}">前往撤稿管理 →</a></div>
+{% if work.held %}<div><strong>{{ work.get_state_display }}</strong><p>{{ work.withdraw_reason }}</p><a href="{% url 'withdrawals' %}?q={{ work.display_title|urlencode }}">前往撤稿管理 →</a></div>
 {% elif work.state != 'published' %}
 <form method="post" class="fields">{% csrf_token %}
   <details><summary>历史旧文归档</summary><p class="muted">此操作会释放原发布位，后稿可能提前。</p><details><summary>填写发表信息（可选）</summary><div class="fields section-gap">

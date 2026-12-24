@@ -1,0 +1,12 @@
+<section class="panel upload-calendar">
+<div class="panel-head"><div><h2>上传日历</h2><span>已上传 {{ done_days }} 天 · 漏传 {{ late_days }} 天</span></div><a href="{% querystring month=today|date:'Y-m-d' day=None page=None %}">本月</a></div>
+<div class="card-body">
+<div class="month-title"><a aria-label="上月" href="{% querystring month=prev|date:'Y-m-d' day=None page=None %}">‹</a><strong>{{ month|date:"Y 年 m 月" }}</strong><a aria-label="下月" href="{% querystring month=next|date:'Y-m-d' day=None page=None %}">›</a></div>
+<div class="stat-month">{% for n in '一二三四五六日' %}<strong>{{ n }}</strong>{% endfor %}
+{% for week in weeks %}{% for day,kind,n in week %}
+{% if kind == 'blank' %}<span></span>{% elif kind == 'future' %}<span class="off">{{ day.day }}</span>
+{% else %}<a class="{{ kind }}{% if today == day %} current{% endif %}" href="{% if n %}{% url 'stats_history' %}{% else %}{% url 'stats_upload' %}{% endif %}?day={{ day|date:'Y-m-d' }}" title="{{ day|date:'Y-m-d' }} · {% if n %}已上传 {{ n }} 批，查看记录{% else %}未上传，点击补传{% endif %}">{{ day.day }}<small>{% if kind == 'done' %}✓{% elif kind == 'warn' %}!{% elif kind == 'today' %}○{% elif kind == 'late' %}×{% endif %}</small></a>{% endif %}
+{% endfor %}{% endfor %}</div>
+<div class="cal-legend"><span>✓ 已上传</span><span>! 已传待核对</span><span>× 漏传</span><span>○ 今日待传</span></div>
+<p class="muted">按统计日期标记。点击已上传日期查看批次，点击空缺日期补传。灰色日期不计漏传。</p>
+</div></section>

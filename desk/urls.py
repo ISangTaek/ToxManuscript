@@ -1,6 +1,6 @@
 from django.urls import path
 
-from editorial import views
+from editorial import stats_views, views
 
 urlpatterns = [
     path("workload/", views.workload, name="workload"),
@@ -20,6 +20,8 @@ urlpatterns = [
     path("inbox/sample/", views.receive_sample, name="sample"),
     path("inbox/<int:pk>/", views.triage, name="triage"),
     path("inbox/<int:pk>/author/", views.triage_author, name="triage_author"),
+    path("manuscripts/titles/", views.title_tools, name="title_tools"),
+    path("versions/<int:pk>/title/", views.title_edit, name="title_edit"),
     path("manuscripts/", views.manuscripts, name="manuscripts"),
     path("manuscripts/collect/", views.manuscript_collect, name="manuscript_collect"),
     path("manuscripts/inventory/", views.manuscript_inventory, name="manuscript_inventory"),
@@ -50,4 +52,14 @@ urlpatterns = [
     path("mail/", views.mail_settings, name="mail"),
     path("mail/test/", views.mail_test, name="mail_test"),
     path("audit/", views.audit_list, name="audit"),
+    path("stats/history/<int:pk>/download/",stats_views.archive_download,name="stats_download"),
+    path("stats/history/<int:pk>/undo/",stats_views.undo_import,name="stats_undo"),
+    path("stats/history/", stats_views.history, name="stats_history"),
+    path("stats/claim/<int:pk>/exclusion/", stats_views.exclusion, name="stats_exclusion"),
+    path("stats/claim/<int:pk>/", stats_views.detail, name="stats_detail"),
+    path("stats/authors/", stats_views.stats_authors, name="stats_authors"),
+    path("stats/", stats_views.stats_dashboard, name="stats"),
+    path("stats/upload/", stats_views.stats_upload, name="stats_upload"),
+    path("stats/claim/", stats_views.stats_claim, name="stats_claim"),
+    path("stats/report/", stats_views.stats_report, name="stats_report"),
 ]

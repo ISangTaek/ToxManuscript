@@ -1,0 +1,44 @@
+{% extends 'stats_layout.html' %}{% block stats %}
+<div class="workspace-grid"><div class="stack">
+{% if previews %}
+<section class="panel"><div class="panel-head"><h2>批量核对 · {{ valid }} / {{ previews|length }} 份可导入</h2></div>
+<form method="post" class="card-body stack" id="batch-check">{% csrf_token %}
+{% for row in previews %}<div class="file-check">
+{% if row.ticket %}<label class="check"><input type="checkbox" name="ticket" data-day="{{ row.day|date:'Y-m-d' }}" data-digest="{{ row.digest }}" value="{{ row.ticket }}" {% if not row.duplicate and not row.identical and not row.summary.reused and not row.summary.date_notice %}checked{% endif %}><strong>{{ row.day|date:"Y-m-d" }}</strong>　{{ row.filename }}</label>
+<p>有效 {{ row.summary.valid }} 篇 · 修正 {{ row.summary.corrected }} · 七日命中 {{ row.summary.seven }} · 异常 {{ row.summary.errors|length }}</p>
+{% if row.identical %}<p class="accent">文件内容重复，请核实后只选一份。</p>{% endif %}{% if row.duplicate %}<p class="accent">同日有多份文件，请只选一份。</p>{% endif %}
+{% include 'parts/stats_changes.html' with summary=row.summary %}
+{% else %}<strong>{{ row.filename }}</strong><p class="accent">{{ row.problem }}</p>{% endif %}</div>{% endfor %}
+{% if valid %}<label class="check"><input type="checkbox" name="accept" value="1" required>已核对勾选文件的统计日期、异常与覆盖内容，仅导入有效行</label><button class="button primary">确认导入所选文件</button>{% endif %}
+<a href="{% url 'stats_upload' %}">返回重新选择</a></form></section>
+{% elif ticket %}<section class="panel"><div class="panel-head"><div><h2>核对导入 · 采集日 {{ day|date:"Y-m-d" }}</h2><span>{{ filename }} · 发表日期 {{ first }} 至 {{ last }}</span></div></div>
+<div class="card-body stack">
+
+<p>原始 {{ summary.total }} 行 · 有效 {{ summary.valid }} 篇 · 新推文 {{ summary.new }} 篇 · 新快照 {{ summary.added }} 条 · 同日修正 {{ summary.corrected }} 条 · 无变化 {{ summary.unchanged }} 条</p>
+<strong>七日命中 {{ summary.seven }} 篇　对应 {{ due|date:"Y-m-d" }} 发表的推文</strong>
+{% if summary.matches %}
+<p>预计自动匹配 {{ summary.matches.auto }} 篇 · 待核对 {{ summary.matches.review }} 篇 · 未匹配 {{ summary.matches.missing }} 篇 · 沿用 {{ summary.matches.keep }} 篇</p>
+{% if predictions %}<details><summary>查看将自动关联的原稿</summary>
+{% for i in predictions %}<p>{{ i.title }} → <a href="{% url 'manuscript' i.work %}" target="_blank">{{ i.original }}</a> · {{ i.author_name }} · {{ i.channel_name }} · {% if i.source %}{{ i.source }}{% if i.version %} · 第 {{ i.version }} 版{% endif %} · {% endif %}{{ i.level }} 级 · {{ i.evidence|join:"、" }}</p>{% endfor %}</details>{% endif %}
+{% else %}<p>本次不执行自动匹配。已有归属保留。</p>{% endif %}
+{% if summary.late_count %}<p class="notice error">有 {{ summary.late_count }} 行晚于所选统计日期，继续导入将跳过这些行。请核实日期。</p>{% endif %}
+{% include 'parts/stats_changes.html' %}
+<form method="post" class="fields">{% csrf_token %}<input type="hidden" name="ticket" value="{{ ticket }}">
+{% if summary.date_notice or summary.changes or summary.errors or summary.reused or summary.missing %}<label class="check"><input type="checkbox" value="1" name="accept" required>已核实采集日期及以上差异，确认仅导入有效行</label>{% endif %}
+<div class="toolbar"><a class="button" href="{% url 'stats_upload' %}">取消</a><button class="button primary">确认导入</button></div></form></div></section>
+{% else %}
+<section class="panel"><div class="panel-head"><h2>上传统计表</h2><span>支持单份或批量 XLS</span></div>
+<form method="post" enctype="multipart/form-data" class="card-body stack" id="stat-upload" data-today="{{ today|date:'Y-m-d' }}" data-picked="{{ request.GET.day }}">{% csrf_token %}
+<div class="date-switch">
+<input type="radio" id="past" name="period" value="past" {% if form.period.value == 'past' %}checked{% endif %}><label for="past">上传往日统计结果</label>
+<input type="radio" id="today" name="period" value="today" {% if form.period.value != 'past' %}checked{% endif %}><label for="today">上传当日统计结果</label><span></span></div>
+<div id="one-day"><label id="day-picker">统计日期 <input type="date" name="stat_day" id="id_stat_day" value="{% if form.period.value == 'past' %}{{ form.stat_day.value|date:'Y-m-d' }}{% else %}{{ yesterday|date:'Y-m-d' }}{% endif %}" min="2012-01-01" max="{{ yesterday|date:'Y-m-d' }}"></label>
+<p id="hint" class="muted"></p></div>
+<label class="upload-box">选择微信后台导出的统计文件<input id="id_file" type="file" accept=".xls" name="file" multiple required><small>可一次选择 31 份，每份不超过 5 MB，合计不超过 60 MB。</small></label>
+<div id="files-list" class="stack" aria-live="polite"></div>
+<label class="check"><input type="checkbox" name="auto_match" value="1" checked>上传时自动匹配</label>
+<div class="toolbar"><button id="preview-button" class="button primary">预览导入</button><a href="{% url 'stats_history' %}">查看归档与纠错</a></div>
+<p class="muted">支持 1223.xls（按今年 12 月 23 日识别）、完整年月日或微信导出区间结束日。跨年请核对年份。批量上传逐份匹配，确认前可修改。七日统计仍按统计日往前 7 天计算。</p>
+</form></section>
+{% endif %}{% load static %}<script src="{% static 'stats_upload.js' %}?v=235" defer></script>
+</div><aside>{% include "parts/stats_calendar.html" %}</aside></div>{% endblock %}

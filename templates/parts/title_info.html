@@ -1,0 +1,4 @@
+{% with ver=work.title_version %}{% if ver %}
+<small>{{ ver.attachment.name }}</small>
+{% if ver.title_state != "auto" and ver.title_state != "manual" %}<small class="accent">{{ ver.get_title_state_display }} · {{ ver.title_note }}</small>{% endif %}
+{% endif %}{% endwith %}

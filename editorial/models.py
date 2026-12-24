@@ -40,6 +40,10 @@ class Account(AbstractUser):
         return self.get_full_name() or self.username
 
     @property
+    def can_upload_stats(self):
+        return self.is_active and self.role in self.Role.values
+
+    @property
     def can_manage(self):
         return self.role == self.Role.CHIEF or self.is_admin
 
@@ -243,12 +247,37 @@ class Manuscript(models.Model):
                 "pending": "amber", "review": "ink"}[self.state]
 
     @property
+    def title_version(self):
+        if self.state == self.State.PUBLISHED and self.published_version_id:
+            return self.published_version
+        return self.current
+
+    @property
+    def display_title(self):
+        version = self.title_version
+        if version and version.title_state in ("auto", "manual") and version.body_title:
+            return version.body_title
+        return self.title
+
+    @property
+    def formal_title(self):
+        return next((p.title for p in self.publications.all() if p.claim_status == "claimed"), "")
+
+    @property
     def current(self):
         versions = list(self.versions.all())
         return versions[0] if versions else None
 
 
 class Version(models.Model):
+    body_title = models.CharField("正文标题", max_length=400, blank=True)
+    byline = models.CharField("正文署名", max_length=200, blank=True)
+    title_note = models.CharField(max_length=300, blank=True)
+    title_revision = models.PositiveIntegerField(default=0)
+    title_state = models.CharField(max_length=10, default="new", choices=[
+        ("new", "未提取"), ("auto", "自动提取"), ("manual", "人工确认"),
+        ("review", "待核对"), ("failed", "提取失败"),
+    ])
     manuscript = models.ForeignKey(Manuscript, related_name="versions", on_delete=models.PROTECT)
     attachment = models.OneToOneField(Attachment, on_delete=models.PROTECT)
     number = models.PositiveSmallIntegerField()
@@ -371,6 +400,7 @@ class System(models.Model):
     mail_started_at = models.DateTimeField(null=True, blank=True)
     mail_last_attempt = models.DateTimeField(null=True, blank=True)
     mail_last_count = models.PositiveIntegerField(default=0)
+    auto_titles = models.BooleanField(default=True)
     mail_auto_inventory = models.BooleanField(default=True)
     mail_inventory_running = models.BooleanField(default=False)
     mail_inventory_count = models.PositiveIntegerField(default=0)
@@ -383,6 +413,9 @@ class System(models.Model):
     uid_validity = models.CharField(max_length=40, blank=True)
     last_uid = models.PositiveBigIntegerField(default=0)
     calendar_version = models.PositiveBigIntegerField(default=0)
+    stats_start = models.DateField(null=True, blank=True)
+    stats_reminder = models.BooleanField(default=True)
+    stats_hour = models.PositiveSmallIntegerField(default=10)
     temporary_default = models.BooleanField(default=True)
     cooldown_minutes = models.PositiveIntegerField(default=1440)
     last_recovery = models.DateTimeField(null=True, blank=True)
@@ -395,3 +428,102 @@ class System(models.Model):
     @classmethod
     def current(cls):
         return cls.objects.get_or_create(pk=1)[0]
+
+
+class VisiblePublications(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(stats_archived=False)
+
+
+class Publication(models.Model):
+    """公众号推文档案：以微信文章 sn 为唯一身份，承接系统外产生的正式标题。"""
+    class Status(models.TextChoices):
+        PENDING = "pending", "待认领"
+        CLAIMED = "claimed", "已认领"
+        EXCLUDED = "excluded", "非投稿"
+
+    stats_archived = models.BooleanField(default=False)
+    objects = VisiblePublications()
+    all_objects = models.Manager()
+    match_kind = models.CharField(max_length=12, blank=True, db_index=True)
+    match_info = models.JSONField(default=dict, blank=True)
+    biz = models.CharField(max_length=100, blank=True)
+    channel = models.ForeignKey(Channel, null=True, blank=True, on_delete=models.PROTECT)
+    claim_status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    exclude_reason = models.CharField(max_length=250, blank=True)
+    revision = models.PositiveBigIntegerField(default=0)
+    sn = models.CharField(max_length=32, unique=True)
+    mid = models.CharField(max_length=32, blank=True)
+    idx = models.PositiveSmallIntegerField(default=1)
+    title = models.CharField(max_length=250)
+    url = models.TextField(blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    author = models.ForeignKey(Author, null=True, blank=True, on_delete=models.PROTECT,
+                               related_name="publications")
+    manuscripts = models.ManyToManyField(Manuscript, blank=True, related_name="publications")
+    claimed_by = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-published_at", "-pk"]
+
+    def __str__(self):
+        return self.title
+
+
+class ArticleStat(models.Model):
+    """推文在某个统计日的指标快照。"""
+    publication = models.ForeignKey(Publication, on_delete=models.CASCADE, related_name="stats")
+    stat_day = models.DateField(db_index=True)
+    deliver_completion = models.FloatField(null=True)
+    batch = models.ForeignKey("StatsImportBatch", null=True, on_delete=models.PROTECT, related_name="snapshots")
+    read_count = models.PositiveIntegerField(default=0)
+    share_count = models.PositiveIntegerField(default=0)
+    follow_count = models.PositiveIntegerField(default=0)
+    deliver_count = models.PositiveIntegerField(default=0)
+    read_completion = models.FloatField(default=0)
+
+    class Meta:
+        ordering = ["-stat_day", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["publication", "stat_day"], name="unique_publication_stat_day"),
+        ]
+
+
+class StatsImportBatch(models.Model):
+    revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(Account, null=True, on_delete=models.PROTECT,related_name="+")
+    @property
+    def archive_name(self):
+        return f"未毒先知_推文统计_{self.day:%Y-%m-%d}_批次{self.pk:05d}.xls"
+
+    filename = models.CharField(max_length=255)
+    digest = models.CharField(max_length=64, db_index=True)
+    actor = models.ForeignKey(Account, on_delete=models.PROTECT)
+    imported_at = models.DateTimeField(default=timezone.now)
+    day = models.DateField(db_index=True)
+    collected_time = models.TimeField(null=True)
+    summary = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-imported_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["day", "digest"], condition=models.Q(revoked_at__isnull=True), name="unique_active_daily_file")]
+
+
+class StatsArchive(models.Model):
+    batch = models.OneToOneField(StatsImportBatch,null=True,on_delete=models.PROTECT,related_name="archive")
+    created = models.DateTimeField(default=timezone.now)
+    payload = models.BinaryField()
+    journal = models.JSONField(default=dict)
+
+
+class MatchEvent(models.Model):
+    publication = models.ForeignKey(Publication, related_name="match_events", on_delete=models.CASCADE)
+    actor = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
+    at = models.DateTimeField(default=timezone.now)
+    action = models.CharField(max_length=60)
+    evidence = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-at", "-pk"]

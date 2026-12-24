@@ -28,8 +28,8 @@
 <th><input type="checkbox" data-check-all aria-label="全选本页"></th><th>稿件 / 作者</th><th>撤稿信息</th><th>状态与剩余时间</th><th>操作</th>
 </tr></thead><tbody>
 {% for work in items %}
-<tr><td><input type="checkbox" data-row value="{{ work.pk }}" aria-label="选择 {{ work.title }}"></td>
-<td><a class="block" href="{% url 'manuscript' work.pk %}"><strong>{{ work.title }}</strong></a>
+<tr><td><input type="checkbox" data-row value="{{ work.pk }}" aria-label="选择 {{ work.display_title }}"></td>
+<td><a class="block" href="{% url 'manuscript' work.pk %}"><strong>{{ work.display_title }}</strong></a>
 <small>{{ work.channel.name }} · {{ work.author.name }} · 收于 {{ work.queue_time|date:"m-d H:i" }}</small></td>
 <td>{{ work.withdrawn_by.label|default:"系统" }} · {{ work.withdrawn_at|date:"m-d H:i" }}
 <small>原排期 {{ work.withdrawn_day|date:"Y-m-d"|default:"候排" }}　{{ work.withdraw_reason }}</small></td>

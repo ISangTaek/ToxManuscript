@@ -1,0 +1,57 @@
+{% extends 'stats_layout.html' %}{% block stats %}
+{% if last_batch %}<p class="stat-caption">最近导入 · 采集日 {{ last_batch.day|date:"Y-m-d" }} · {{ last_batch.actor.label }} 于 {{ last_batch.imported_at|date:"m-d H:i" }} 上传　<a href="{% url 'stats_history' %}">查看批次 #{{ last_batch.pk }} →</a></p>{% endif %}
+<div class="stat-strip">
+
+  <div class="stat"><span>已统计推文</span><strong>{{ totals.count }}</strong><small>篇</small></div>
+  <div class="stat"><span>阅读人数合计</span><strong>{{ totals.read }}</strong><small>人</small></div>
+  <div class="stat"><span>阅读后关注</span><strong>{{ totals.follow }}</strong><small>人</small></div>
+  <div class="stat"><span>篇均完读率</span>{% if totals.count %}<strong>{{ totals.completion|floatformat:2 }}</strong><small>%</small>{% else %}<strong>—</strong>{% endif %}</div>
+</div>
+
+<details class="panel stat-gaps"><summary>数据核对 · 待认领 {{ pending }}　已排除 {{ excluded }}　{% if not latest %}逾期缺失 {{ missing }}　{% endif %}待核对快照 {{ gaps|length }}</summary>
+<p><a href="{% url 'stats_claim' %}">进入稿件匹配 →</a></p>
+{% for p in gaps %}<p>{{ p.issue }} · {{ p.published_at|date:"Y-m-d" }} · <a href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a></p>{% endfor %}</details>
+<div class="workspace-grid">
+<div class="stack">
+  <section class="panel" id="trend">
+    <div class="panel-head"><div><h2>各发表日推文的{% if latest %}累计{% else %}七日{% endif %}阅读人数合计</h2><span>最近 12 个有数据的发表日</span></div><a href="{% url 'stats_report' %}{% querystring %}">查看明细 →</a></div>
+    {% if daily %}
+    <div class="chart-bars">
+      {% for d in daily %}
+      <div class="chart-col" title="{{ d.day|date:'Y-m-d' }} · 阅读 {{ d.read }} · 关注 {{ d.follow }}">
+        <div class="chart-bar-wrap"><div class="chart-bar" style="height:{{ d.height }}%"></div></div>
+        <span class="chart-label">{{ d.label }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="chart-placeholder"><span class="chart-placeholder-mark" aria-hidden="true">▥</span><p>暂无统计数据</p><small>上传微信统计表并认领作者后，这里会显示阅读趋势</small></div>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><div><h2>近期发表</h2><span>按微信发表时间排列</span></div><a href="{% url 'stats_report' %}{% querystring %}">全部结果 →</a></div>
+    {% include "parts/stats_rows.html" with listing=recent %}
+  </section>
+</div>
+
+<aside class="stack">{% include "parts/stats_calendar.html" %}
+  <section class="panel" id="authors">
+    <div class="panel-head"><div><h2>作者阅读排行</h2><span>仅列有有效快照的作者</span></div></div>
+    {% if authors %}
+    <div class="rank-list">
+      {% for a in authors %}
+      <div class="rank-row">
+        <div class="rank-name"><span><a href="{% url 'stats_report' %}{% querystring author=a.person.pk %}">{{ a.name }}</a></span><small>{{ a.person.pen }} · {{ a.count }} 篇</small></div>
+        <div class="rank-bar-wrap"><div class="rank-bar" style="width:{{ a.width }}%"></div></div>
+        <strong class="rank-value">{{ a.read }}</strong>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="chart-placeholder compact"><span class="chart-placeholder-mark" aria-hidden="true">◉</span><p>暂无作者数据</p><small>认领作者后显示排行</small></div>
+    {% endif %}
+  </section>
+</aside>
+</div>
+{% endblock %}
