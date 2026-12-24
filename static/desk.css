@@ -427,3 +427,16 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
   .stat-tabs {flex-wrap:wrap; gap:0 16px}
   .stat-tabs a {font-size:13px}
 }
+
+.stat-caption.match-note {margin:10px 0 18px}
+.match-list td {overflow-wrap:anywhere; vertical-align:top}
+.match-list td:nth-child(1), .match-list td:nth-child(2) {width:30%}
+.match-list td:last-child {width:130px}
+.match-list .check {margin:8px 0}
+@media(max-width:760px) {
+  .match-list table,.match-list tbody,.match-list tr {display:block; min-width:0}
+  .match-list thead {display:none}
+  .match-list tr+tr {border-top:2px solid var(--navy)}
+  .match-list tr td:nth-child(n) {display:block; width:100%; padding:10px 16px}
+  .match-list td[data-label]::before {content:attr(data-label); display:block; color:var(--muted); font-size:12px; margin-bottom:3px}
+}

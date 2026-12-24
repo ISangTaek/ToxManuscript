@@ -10,9 +10,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from . import stats_claims, stats_reporting, stats_service
+from . import stats_claims, stats_matching, stats_reporting, stats_service
 from .forms import StatsUploadForm
-from .models import Author, Channel, Publication, StatsImportBatch
+from .models import Author, Channel, Manuscript, Publication, StatsImportBatch
 from .publishing import date_value
 from .views import access, screen
 from .workflow import audit
@@ -73,7 +73,12 @@ def stats_upload(request):
                     ("导入完成" if created else "已导入，未重复写入")
                     + f" · 批次 #{batch.pk} · 有效 {batch.summary['valid']} 篇",
                 )
-                return redirect(reverse("stats_claim") + f"?day={batch.day}&state=pending")
+                if created and batch.summary.get("matches"):
+                    counts = batch.summary["matches"]
+                    messages.success(request, match_message(counts))
+                    if not counts["review"] and not counts["missing"]:
+                        return redirect("stats")
+                return redirect(reverse("stats_claim") + f"?batch={batch.pk}&state=pending")
             form = StatsUploadForm(request.POST, request.FILES)
             if form.is_valid():
                 return show(request, "upload", **stats_service.preview(request.user, form.cleaned_data))
@@ -87,8 +92,32 @@ def stats_upload(request):
     return show(request, "upload", form=form)
 
 
+def match_message(counts):
+    text = (
+        "自动匹配 {auto} 篇 · 待核对 {review} 篇 · 未匹配 {missing} 篇 · 沿用原记录 {keep} 篇".format(
+            **counts
+        )
+    )
+    return text if counts["review"] or counts["missing"] else text + " · 无需人工核对"
+
+
 @access("stats")
+@require_http_methods(["GET", "POST"])
 def stats_claim(request):
+    if request.method == "POST":
+        try:
+            if request.POST.get("action") == "rematch":
+                decisions = stats_matching.rematch(request.user)
+                messages.success(request, match_message(stats_matching.summary(decisions)))
+                return redirect("stats_claim")
+            single = request.POST.get("single")
+            n = stats_claims.confirm_selected(
+                request.user, [single] if single else request.POST.getlist("selected")
+            )
+            messages.success(request, f"已人工确认 {n} 篇。")
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        return redirect(request.get_full_path())
     state = request.GET.get("state", "pending")
     pubs = Publication.objects.select_related("author", "channel", "claimed_by")
     batch_id = request.GET.get("batch", "")
@@ -99,21 +128,42 @@ def stats_claim(request):
             pubs = pubs.filter(sn__in=batch.summary["articles"])
         else:
             pubs = pubs.filter(stats__batch=batch)
-    if state in Publication.Status.values:
-        pubs = pubs.filter(claim_status=state)
     if day := date_value(request.GET.get("day")):
         pubs = pubs.filter(stats__stat_day=day)
     if q := request.GET.get("q", "").strip():
         pubs = pubs.filter(
             Q(title__icontains=q) | Q(author__name__icontains=q) | Q(author__pen__icontains=q)
         )
+    filters = {
+        "pending": ("需处理", Q(claim_status="pending")),
+        "review": ("待核对", Q(claim_status="pending", match_kind__in=["review", "blocked"])),
+        "missing": ("未匹配", Q(claim_status="pending", match_kind__in=["", "missing"])),
+        "auto": ("自动匹配", Q(claim_status="claimed", match_kind="auto")),
+        "manual": ("人工确认", Q(claim_status="claimed") & ~Q(match_kind="auto")),
+        "excluded": ("非投稿", Q(claim_status="excluded")),
+        "all": ("全部推文", Q()),
+    }
+    tabs = [(k, label, pubs.filter(condition).count()) for k, (label, condition) in filters.items()]
+    if state in filters:
+        pubs = pubs.filter(filters[state][1])
+    elif state == "claimed":
+        pubs = pubs.filter(claim_status="claimed")
+    listing = page(request, pubs)
+    works = Manuscript.objects.select_related("author", "channel").in_bulk(
+        [p.match_info["work"] for p in listing if p.match_info.get("work")]
+    )
+    for p in listing:
+        p.recommended = works.get(p.match_info.get("work"))
+        if p.match_kind == "review" and p.recommended and not p.match_info.get("conflicts"):
+            p.token = stats_claims.sign_candidate(p)
     return show(
         request,
         "claim",
-        page=page(request, pubs),
+        tabs=tabs,
+        can_confirm=any(hasattr(p, "token") for p in listing),
+        page=listing,
         state=state,
         batch=batch,
-        choices=Publication.Status.choices,
     )
 
 
@@ -144,6 +194,7 @@ def detail(request, pk):
         due=timezone.localdate(pub.published_at) + timedelta(days=7) if pub.published_at else None,
         people=Author.objects.all().order_by("name", "pk"),
         channels=Channel.objects.all(),
+        events=pub.match_events.select_related("actor"),
         linked=pub.manuscripts.select_related("author"),
         candidates=stats_claims.candidates(pub, request.GET.get("q", "").strip()),
         snapshots=snapshots,

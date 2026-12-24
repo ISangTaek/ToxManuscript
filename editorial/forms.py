@@ -7,6 +7,7 @@ from .workflow import round_end
 
 
 class StatsUploadForm(forms.Form):
+    auto_match = forms.BooleanField(label="上传时自动匹配", required=False, initial=True)
     file = forms.FileField(label="数据统计表（.xls）")
     stat_day = forms.DateField(
         label="实际下载日期", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),

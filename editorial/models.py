@@ -411,6 +411,8 @@ class Publication(models.Model):
         CLAIMED = "claimed", "已认领"
         EXCLUDED = "excluded", "非投稿"
 
+    match_kind = models.CharField(max_length=12, blank=True, db_index=True)
+    match_info = models.JSONField(default=dict, blank=True)
     biz = models.CharField(max_length=100, blank=True)
     channel = models.ForeignKey(Channel, null=True, blank=True, on_delete=models.PROTECT)
     claim_status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
@@ -467,3 +469,14 @@ class StatsImportBatch(models.Model):
     class Meta:
         ordering = ["-imported_at", "-pk"]
         constraints = [models.UniqueConstraint(fields=["day", "digest"], name="unique_daily_file")]
+
+
+class MatchEvent(models.Model):
+    publication = models.ForeignKey(Publication, related_name="match_events", on_delete=models.CASCADE)
+    actor = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
+    at = models.DateTimeField(default=timezone.now)
+    action = models.CharField(max_length=60)
+    evidence = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-at", "-pk"]

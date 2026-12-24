@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
+from . import stats_matching as matching
 from .models import Account, ArticleStat, Publication, StatsImportBatch
 from .stats_import import HEADERS, METRICS, parse_xls
 from .stats_reporting import WEEK
@@ -114,7 +115,14 @@ def plan(data):
         missing=missing,
         reused=other,
     )
-    return summary, writes, sha256(repr([before, summary]).encode()).hexdigest()
+    for pub, attrs, update_meta, _ in writes:
+        if update_meta:
+            for key, value in attrs.items():
+                setattr(pub, key, value)
+    decisions = matching.decide_many([w[0] for w in writes]) if data.get("auto_match") else {}
+    if decisions:
+        summary["matches"] = matching.summary(decisions)
+    return summary, writes, sha256(repr([before, summary, decisions]).encode()).hexdigest(), decisions
 
 
 def preview(actor, cleaned):
@@ -126,6 +134,7 @@ def preview(actor, cleaned):
         raise ValidationError("该文件在这一天已成功导入，无需重复操作。")
     rows, errors = parse_xls(raw, day, clock)
     data = dict(
+        auto_match=cleaned.get("auto_match", True),
         actor=actor.pk,
         day=day.isoformat(),
         clock=clock.isoformat() if clock else None,
@@ -134,13 +143,14 @@ def preview(actor, cleaned):
         rows=rows,
         errors=errors,
     )
-    summary, _, checksum = plan(data)
+    summary, _, checksum, decisions = plan(data)
     data["checksum"] = checksum
     ticket = signing.dumps(data, salt=SALT, compress=True)
     if len(ticket) > 2400000:
         raise ValidationError("预览过大，请分段导出后再上传。")
     return dict(
         summary=summary,
+        predictions=[d for d in decisions.values() if d["kind"] == "auto"],
         ticket=ticket,
         day=day,
         due=day - WEEK,
@@ -164,7 +174,7 @@ def commit(actor, ticket, accepted):
     saved = StatsImportBatch.objects.filter(day=day, digest=data["digest"]).first()
     if saved:
         return saved, False
-    summary, writes, checksum = plan(data)
+    summary, writes, checksum, decisions = plan(data)
     if checksum != data["checksum"]:
         raise Conflict("预览后数据已发生变化，请重新上传并核对差异。")
     if any(summary[k] for k in ("reused", "changes", "errors", "missing")) and not accepted:
@@ -187,6 +197,8 @@ def commit(actor, ticket, accepted):
         elif not pub.biz:
             pub.biz = attrs["biz"]
             pub.save(update_fields=["biz"])
+        if decisions:
+            matching.apply(pub, decisions[pub.sn], actor)
         ArticleStat.objects.update_or_create(
             publication=pub, stat_day=day, defaults=dict(metrics, batch=batch)
         )

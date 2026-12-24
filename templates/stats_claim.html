@@ -1,6 +1,35 @@
 {% extends 'stats_layout.html' %}{% block stats %}
-<form class="toolbar filter">{% if batch %}<input type="hidden" name="batch" value="{{ batch.pk }}"><span>导入批次 #{{ batch.pk }}</span>{% endif %}<select name="state" aria-label="认领状态"><option value="all">全部推文</option>{% for key,label in choices %}<option value="{{ key }}" {% if state == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><label>采集日 <input type="date" name="day" value="{{ request.GET.day }}"></label><input type="search" placeholder="标题、姓名或笔名" name="q" value="{{ request.GET.q }}"><button class="button">查询</button><a href="?state=all">全部历史</a></form>
-<section class="panel table-wrap"><table><thead><tr><th>微信发表</th><th>推文</th><th>作者 / 状态</th><th>最近操作</th><th>操作</th></tr></thead><tbody>{% for p in page %}
-<tr><td>{{ p.published_at|date:"Y-m-d H:i" }}<small>第 {{ p.idx }} 条</small></td><td><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.channel.name|default:"未归栏" }}</small></td><td>{{ p.author.name }} {{ p.get_claim_status_display }}<small>{{ p.exclude_reason }}</small></td><td>{{ p.claimed_by.label|default:"—" }}<small>{{ p.claimed_at|date:"Y-m-d H:i" }}</small></td><td><a class="button small" href="{% url 'stats_detail' p.pk %}">核对归属</a></td></tr>
-{% empty %}<tr><td class="empty" colspan="5">此范围暂时没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table>{% include 'parts/pager.html' %}</section>
+<div class="panel-head">
+<div><h2>稿件匹配</h2><span>仅自动关联已发表原稿。已确认、已撤销和非投稿记录受保护。</span></div>
+<form method="post">{% csrf_token %}<button class="button primary" name="action" value="rematch" title="重新检查全部历史待处理推文，不受当前筛选条件限制">一键自动匹配</button></form>
+</div>
+<p class="stat-caption match-note">一键匹配涵盖全部历史待处理推文。勾选确认只处理本页选中的推荐。</p>
+<form class="toolbar filter">
+<input type="hidden" name="state" value="{{ state }}">
+{% if batch %}<input type="hidden" name="batch" value="{{ batch.pk }}"><strong>批次 #{{ batch.pk }}</strong>{% endif %}
+<label>采集日 <input type="date" name="day" value="{{ request.GET.day }}"></label>
+<input type="search" placeholder="标题、姓名或笔名" name="q" value="{{ request.GET.q }}">
+<button class="button">查询</button><a href="?state=all">查看全部历史</a>
+</form>
+<nav class="stat-tabs" aria-label="匹配结果">
+{% for key,label,n in tabs %}<a href="{% querystring state=key page=None %}" {% if state == key %}aria-current="page"{% endif %}>{{ label }} · {{ n }}</a>{% endfor %}
+</nav>
+<form method="post">{% csrf_token %}
+<section class="panel table-wrap match-list"><table><thead><tr><th>微信推文</th><th>系统原稿与作者</th><th>匹配依据</th><th>操作</th></tr></thead>
+<tbody>{% for p in page %}{% with i=p.match_info w=p.recommended %}
+<tr>
+<td data-label="微信推文"><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.published_at|date:"Y-m-d H:i" }} · 第 {{ p.idx }} 条</small></td>
+<td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ w.title }}</a>
+<small>{{ w.author.name }} · {{ w.author.pen }} · {{ w.channel.name }} · {{ w.get_state_display }} {{ w.published_at|date:"Y-m-d" }}</small>
+{% else %}{{ p.author.name|default:"—" }} {{ p.channel.name }}<small>{{ p.exclude_reason }}</small>{% endif %}</td>
+<td data-label="匹配依据">{% if p.match_kind == 'auto' %}自动匹配{% elif p.claim_status == 'claimed' %}人工确认{% elif p.claim_status == 'excluded' %}非投稿{% elif p.match_kind == 'blocked' %}已撤销 · 人工保护{% elif w %}待核对{% else %}未匹配{% endif %}
+{% if i.level %} · {{ i.level }} 级<small>标题相似度 {{ i.similarity }}% · {{ i.evidence|join:"、" }}</small>{% endif %}
+{% if i.conflicts %}<small class="accent">{{ i.conflicts|join:"、" }}</small>{% endif %}
+<small>{{ i.reason }} {% if p.claimed_at %}{{ p.claimed_by.label|default:"系统" }}{% endif %} {{ p.claimed_at|date:"m-d H:i" }}</small></td>
+<td data-label="操作">{% if p.token %}<button class="button small" name="single" value="{{ p.token }}">确认匹配</button><label class="check"><input type="checkbox" name="selected" value="{{ p.token }}">批量勾选</label>{% endif %}
+<a class="button small" href="{% url 'stats_detail' p.pk %}">{% if p.claim_status == 'pending' %}核对归属{% else %}查看与更正{% endif %}</a></td>
+</tr>{% endwith %}{% empty %}<tr><td colspan="4" class="empty">当前范围没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table></section>
+{% if can_confirm %}<div class="toolbar"><button class="button" name="action" value="confirm">确认勾选的匹配</button></div>{% endif %}
+</form>
+{% include 'parts/pager.html' %}
 {% endblock %}

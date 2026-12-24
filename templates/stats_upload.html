@@ -4,6 +4,11 @@
 <div class="card-body stack">
 <p>原始 {{ summary.total }} 行 · 有效 {{ summary.valid }} 篇 · 新推文 {{ summary.new }} 篇 · 新快照 {{ summary.added }} 条 · 同日修正 {{ summary.corrected }} 条 · 无变化 {{ summary.unchanged }} 条</p>
 <strong>七日命中 {{ summary.seven }} 篇　对应 {{ due|date:"Y-m-d" }} 发表的推文</strong>
+{% if summary.matches %}
+<p>预计自动匹配 {{ summary.matches.auto }} 篇 · 待核对 {{ summary.matches.review }} 篇 · 未匹配 {{ summary.matches.missing }} 篇 · 沿用 {{ summary.matches.keep }} 篇</p>
+{% if predictions %}<details><summary>查看将自动关联的原稿</summary>
+{% for i in predictions %}<p>{{ i.title }} → <a href="{% url 'manuscript' i.work %}" target="_blank">{{ i.original }}</a> · {{ i.author_name }} · {{ i.channel_name }} · {{ i.level }} 级 · {{ i.evidence|join:"、" }}</p>{% endfor %}</details>{% endif %}
+{% else %}<p>本次不执行自动匹配。已有归属保留。</p>{% endif %}
 {% include 'parts/stats_changes.html' %}
 <form method="post" class="fields">{% csrf_token %}<input type="hidden" name="ticket" value="{{ ticket }}">
 {% if summary.changes or summary.errors or summary.reused or summary.missing %}<label class="check"><input type="checkbox" value="1" name="accept" required>已核实采集日期及以上差异，确认仅导入有效行</label>{% endif %}

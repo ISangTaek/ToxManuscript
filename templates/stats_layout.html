@@ -5,7 +5,7 @@
 <a {% if section == 'dashboard' %}aria-current="page"{% endif %} href="{% url 'stats' %}{% if mode_name %}{% querystring page=None %}{% endif %}">统计总览</a>
 <a {% if section == 'report' and not author_view %}aria-current="page"{% endif %} href="{% url 'stats_report' %}{% if mode_name %}{% querystring page=None %}{% endif %}">推文明细</a>
 <a {% if author_view %}aria-current="page"{% endif %} href="{% url 'stats_authors' %}{% if mode_name %}{% querystring page=None %}{% endif %}">作者贡献</a>
-<a {% if section == 'claim' or section == 'detail' %}aria-current="page"{% endif %} href="{% url 'stats_claim' %}">作者认领{% if stats_pending %} · {{ stats_pending }}{% endif %}</a>
+<a {% if section == 'claim' or section == 'detail' %}aria-current="page"{% endif %} href="{% url 'stats_claim' %}">稿件匹配{% if stats_pending %} · {{ stats_pending }}{% endif %}</a>
 <a {% if section == 'history' %}aria-current="page"{% endif %} href="{% url 'stats_history' %}">导入记录</a>
 </nav>
 {% if mode_name %}

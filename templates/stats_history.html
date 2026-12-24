@@ -3,6 +3,7 @@
 {% for item in page %}<details class="stat-gaps"><summary>#{{ item.pk }}　采集 {{ item.day|date:"Y-m-d" }} {{ item.collected_time|time:"H:i" }} · {{ item.actor.label }} · 有效 {{ item.summary.valid }} 篇 · 七日 {{ item.summary.seven }} 篇</summary>
 <p>{{ item.filename }}　上传于 {{ item.imported_at|date:"Y-m-d H:i:s" }}</p>
 <p>共 {{ item.summary.total }} 行 · 新推文 {{ item.summary.new }} · 新快照 {{ item.summary.added }} · 修正 {{ item.summary.corrected }} · 无变化 {{ item.summary.unchanged }} · 异常 {{ item.summary.errors|length }}</p>
+{% if item.summary.matches %}<p>导入时自动匹配 {{ item.summary.matches.auto }} · 待核对 {{ item.summary.matches.review }} · 未匹配 {{ item.summary.matches.missing }} · 沿用 {{ item.summary.matches.keep }}</p>{% endif %}
 {% include 'parts/stats_changes.html' with summary=item.summary %}
 <a href="{% url 'stats_claim' %}?batch={{ item.pk }}&amp;state=all">查看本批次推文 →</a></details>
 {% empty %}<p class="empty">该范围暂无导入记录。</p>{% endfor %}{% include 'parts/pager.html' %}</section>

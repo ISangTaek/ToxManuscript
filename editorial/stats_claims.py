@@ -1,24 +1,21 @@
-from datetime import timedelta
-from difflib import SequenceMatcher
-from urllib.parse import parse_qs, urlsplit
-
+from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from . import stats_matching as matching
 from .models import Author, Channel, Manuscript, Publication
 from .stats_service import Conflict, authorize
-from .workflow import audit
+from .workflow import audit, desk_lock
 
 PUBLISHED = Manuscript.State.PUBLISHED
 
 
 def candidates(pub, query):
-    works = Manuscript.objects.select_related("author", "channel")
     if query:
         return (
-            works.filter(state=PUBLISHED)
+            Manuscript.objects.select_related("author", "channel")
             .filter(
                 Q(title__icontains=query)
                 | Q(author__name__icontains=query)
@@ -26,34 +23,11 @@ def candidates(pub, query):
             )
             .order_by("-published_at", "-pk")[:50]
         )
-    if not pub.published_at:
-        return []
-    day = timezone.localdate(pub.published_at)
-    span = timedelta(days=2)
-    near = works.filter(state=PUBLISHED).filter(
-        Q(published_at__date__range=(day - span, day + span))
-        | Q(slot__day__range=(day - span, day + span))
-        | Q(article_url__contains=pub.sn)
-    )
-
-    def score(work):
-        same = work.published_at and timezone.localdate(work.published_at) == day
-        exact = pub.sn in parse_qs(urlsplit(work.article_url or "").query).get("sn", [])
-        column = work.channel.name in pub.title
-        similarity = SequenceMatcher(None, pub.title, work.title).ratio()
-        work.hint = "、".join(
-            s
-            for ok, s in [
-                (exact, "链接相同"),
-                (same, "同日发表"),
-                (column, "栏目相符"),
-                (similarity >= 0.65, "标题相似，请核对"),
-            ]
-            if ok
-        )
-        return 10 * exact + 2 * bool(same) + column + similarity
-
-    return sorted(near, key=score, reverse=True)[:12]
+    options = []
+    for _, _, work, info in matching.Index().ranked(pub)[:12]:
+        work.hint = " · ".join([f"{info['similarity']}%", *info["evidence"], *info["conflicts"]])
+        options.append(work)
+    return options
 
 
 def description(pub):
@@ -70,6 +44,7 @@ def description(pub):
 
 @transaction.atomic
 def claim(actor, pk, data):
+    desk_lock()
     pub = Publication.objects.select_for_update().get(pk=pk)
     authorize(actor)
     if str(pub.revision) != data.get("revision"):
@@ -110,6 +85,7 @@ def claim(actor, pk, data):
         )
         if data.get("unlink"):
             ids.clear()
+            pub.channel_id = None
     if original_ids - ids and not data.get("unlink"):
         raise ValidationError("替换关联稿件前请勾选解除原关联。")
     if pub.claim_status == "claimed" and status != "claimed" and not data.get("clear"):
@@ -120,10 +96,29 @@ def claim(actor, pk, data):
     after = description(pub)
     if before == after:
         return False
+    pub.match_kind = {"claimed": "manual", "pending": "blocked", "excluded": "excluded"}[status]
+    pub.match_info = {
+        "title": pub.title,
+        "core": matching.Index(metadata_only=True).parse(pub.title)[0],
+        "before": before,
+        "after": after,
+        "author": pub.author_id,
+        "channel": pub.channel_id,
+        "works": sorted(ids),
+        "work": next(iter(ids)) if len(ids)==1 and status=="claimed" else None,
+    }
+    matching.record(
+        pub,
+        actor,
+        {"claimed": "人工确认", "pending": "撤销匹配", "excluded": "标记非投稿"}[status],
+        pub.match_info,
+    )
     pub.claimed_by, pub.claimed_at = actor, timezone.now()
     pub.revision += 1
     pub.save(
         update_fields=[
+            "match_kind",
+            "match_info",
             "author",
             "channel",
             "claim_status",
@@ -139,3 +134,35 @@ def claim(actor, pk, data):
         f"#{pk} {pub.title} · 状态 / 作者编号 / 栏目编号 / 备注 / 原稿：{before} → {after}",
     )
     return True
+
+
+def sign_candidate(p):
+    return signing.dumps([p.pk, p.revision, p.match_info], salt="review-v1", compress=True)
+
+
+@transaction.atomic
+def confirm_selected(actor, tokens):
+    if not 1 <= len(tokens) <= 25:
+        raise ValidationError("请勾选本页待确认的推文。")
+    try:
+        selected = [signing.loads(t, salt="review-v1", max_age=1800) for t in tokens]
+    except signing.BadSignature:
+        raise Conflict("页面已过期，请刷新后重试。")
+    desk_lock()
+    authorize(actor)
+    index = matching.Index()
+    seen = set()
+    for pk, revision, info in sorted(selected, key=lambda x: x[0]):
+        pub = Publication.objects.select_for_update().get(pk=pk)
+        if (
+            pub.match_kind != "review"
+            or pub.revision != revision
+            or pub.match_info != info
+            or info.get("conflicts")
+            or index.decide(pub) != info
+            or info["work"] in seen
+        ):
+            raise Conflict("候选已变化或存在冲突，未保存本批次，请刷新并逐篇核对。")
+        seen.add(info["work"])
+        claim(actor, pk, dict(status="claimed", work=info["work"], revision=str(revision)))
+    return len(seen)
