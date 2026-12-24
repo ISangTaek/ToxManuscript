@@ -9,9 +9,26 @@ from .workflow import round_end
 class StatsUploadForm(forms.Form):
     file = forms.FileField(label="数据统计表（.xls）")
     stat_day = forms.DateField(
-        label="统计日", widget=forms.DateInput(attrs={"type": "date"}),
-        help_text="从微信下载表格的日期；系统统计该日七天前发布的文章。补传时填实际漏传的那一天。",
+        label="实际下载日期", widget=forms.DateInput(attrs={"type": "date"}),
+        help_text="延迟上传请填写原文件的下载日。七日统计按北京时间计算。",
     )
+
+
+    collected_time = forms.TimeField(label="实际下载时间（可选）", required=False,
+                                     widget=forms.TimeInput(attrs={"type": "time"}))
+
+    def clean_stat_day(self):
+        from django.utils import timezone
+        day = self.cleaned_data["stat_day"]
+        if not 2012 <= day.year or day > timezone.localdate():
+            raise forms.ValidationError("请检查采集日期，不能晚于今天。")
+        return day
+
+    def clean_file(self):
+        uploaded = self.cleaned_data["file"]
+        if not uploaded.name.lower().endswith(".xls") or uploaded.size > 5*1024*1024:
+            raise forms.ValidationError("请上传 5 MB 以内的 .xls 文件。")
+        return uploaded
 
 
 class AnnouncementForm(forms.ModelForm):

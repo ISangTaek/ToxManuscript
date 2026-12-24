@@ -3,8 +3,8 @@ from collections import defaultdict
 from datetime import timedelta
 from statistics import median
 
-from django.db.models import OuterRef, Subquery
-from django.db.models.functions import TruncDate
+from django.db.models import DateField, OuterRef, Subquery
+from django.db.models.functions import Cast, TruncDate
 from django.utils import timezone
 
 from .models import ArticleStat, Author, Channel, Publication, System
@@ -64,7 +64,7 @@ def report(params):
     pool = ArticleStat.objects.filter(publication=OuterRef("pk"), stat_day__lte=cutoff,
                                       batch__isnull=False)
     if not latest:
-        pool = pool.filter(stat_day=TruncDate("publication__published_at") + WEEK)
+        pool = pool.filter(stat_day=Cast(TruncDate("publication__published_at") + WEEK, DateField()))
     pubs = pubs.annotate(chosen=Subquery(pool.order_by("-stat_day").values("pk")[:1]))
     pubs = list(pubs.order_by("-published_at", "idx"))
     selected = ArticleStat.objects.in_bulk([p.chosen for p in pubs if p.chosen])
