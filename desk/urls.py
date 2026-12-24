@@ -1,6 +1,6 @@
 from django.urls import path
 
-from editorial import views
+from editorial import stats_views, views
 
 urlpatterns = [
     path("workload/", views.workload, name="workload"),
@@ -50,8 +50,11 @@ urlpatterns = [
     path("mail/", views.mail_settings, name="mail"),
     path("mail/test/", views.mail_test, name="mail_test"),
     path("audit/", views.audit_list, name="audit"),
-    path("stats/", views.stats_dashboard, name="stats"),
-    path("stats/upload/", views.stats_upload, name="stats_upload"),
-    path("stats/claim/", views.stats_claim, name="stats_claim"),
-    path("stats/report/", views.stats_report, name="stats_report"),
+    path("stats/history/", stats_views.history, name="stats_history"),
+    path("stats/claim/<int:pk>/", stats_views.detail, name="stats_detail"),
+    path("stats/authors/", stats_views.stats_authors, name="stats_authors"),
+    path("stats/", stats_views.stats_dashboard, name="stats"),
+    path("stats/upload/", stats_views.stats_upload, name="stats_upload"),
+    path("stats/claim/", stats_views.stats_claim, name="stats_claim"),
+    path("stats/report/", stats_views.stats_report, name="stats_report"),
 ]

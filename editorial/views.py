@@ -24,7 +24,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 
-from . import forms, reporting, scheduling, stats_import
+from . import forms, reporting, scheduling
 from .publishing import can_claim_download, date_value, transition
 from .classification import word_labels, REMAINDER_DISMISSED, SubmissionMatcher, inventory_pending
 from .word_preview import PACKAGE_ERRORS, preview_body, preview_image
@@ -33,7 +33,7 @@ from .mailbox import encrypt_token, environment_token, mail_token, mailbox_confi
 from .models import (
     Account, Announcement, AnnouncementDelivery, Assignment, Attachment, Audit, Author, AuthorEmail, AuthorGroup,
     Campaign, Channel, DAY_NAMES, Incoming, MailIssue, Manuscript, Reminder, Slot, System, Version,
-    ArticleStat, Publication,
+    Publication, StatsImportBatch,
 )
 from .workflow import (
     AVAILABLE, advance_campaign, assignments, audit, desk_lock,
@@ -73,6 +73,13 @@ def access(level=None):
 
 
 def screen(request, template, title, active, **values):
+    if request.user.can_manage:
+        config = System.current()
+        today = timezone.localdate()
+        last = StatsImportBatch.objects.filter(day=today).select_related("actor").first()
+        values.update(stats_today=last, stats_pending=Publication.objects.filter(claim_status="pending").count(),
+                      stats_due=not last and config.stats_reminder and timezone.localtime().hour >= config.stats_hour,
+                      stats_hour=config.stats_hour)
     return render(request, template, {
         "heading": title, "active": active, "today": timezone.localdate(),
         "demo": settings.DEMO,
@@ -1337,168 +1344,3 @@ def audit_list(request):
                     head.batch_summary = item.detail
     return screen(request, "audit.html", "操作记录", "audit", groups=groups.values(), page=page, actors=Account.objects.all(),
                   actions=Audit.objects.order_by("action").values_list("action",flat=True).distinct())
-
-
-@access("chief")
-def stats_dashboard(request):
-    """数据统计总览：概览指标、阅读趋势、作者排行与最近列表；无数据时展示占位引导。
-
-    只统计已认领作者的推文，避免非投稿推文拉高均值；柱状图高度 / 条形图宽度在
-    服务端按比例算好，模板用纯 CSS 渲染，不依赖外部图表库。
-    """
-    rows = list(ArticleStat.objects.select_related("publication", "publication__author")
-                .exclude(publication__author__isnull=True).order_by("stat_day", "pk"))
-    totals = {
-        "count": len(rows),
-        "read": sum(r.read_count for r in rows),
-        "follow": sum(r.follow_count for r in rows),
-        "completion": (sum(r.read_completion for r in rows) / len(rows) * 100) if rows else 0,
-    }
-    by_day = {}
-    for r in rows:
-        bucket = by_day.setdefault(r.stat_day, {"read": 0, "follow": 0, "count": 0})
-        bucket["read"] += r.read_count
-        bucket["follow"] += r.follow_count
-        bucket["count"] += 1
-    daily = [{"day": day, **by_day[day]} for day in sorted(by_day)][-12:]
-    max_read = max((d["read"] for d in daily), default=0) or 1
-    for d in daily:
-        d["label"] = d["day"].strftime("%m-%d")
-        d["height"] = round(d["read"] / max_read * 100, 1)
-    by_author = {}
-    for r in rows:
-        name = r.publication.author.name
-        bucket = by_author.setdefault(name, {"read": 0, "follow": 0, "count": 0})
-        bucket["read"] += r.read_count
-        bucket["follow"] += r.follow_count
-        bucket["count"] += 1
-    authors = sorted(({"name": n, **by_author[n]} for n in by_author), key=lambda x: -x["read"])
-    max_author = max((a["read"] for a in authors), default=0) or 1
-    for a in authors:
-        a["width"] = round(a["read"] / max_author * 100, 1)
-    recent = list(reversed(rows))[:10]
-    for r in recent:
-        r.completion_pct = r.read_completion * 100
-    return screen(request, "stats_dashboard.html", "推文数据统计", "stats",
-                  totals=totals, daily=daily, authors=authors, recent=recent,
-                  has_data=bool(rows))
-
-
-@access("chief")
-def stats_upload(request):
-    """上传微信统计表：解析 xls，按「统计日−7天」筛出目标文章并写入快照，再转去认领作者。
-
-    - GET  显示上传表单（文件 + 统计日，默认今天）。
-    - POST 解析表格 → 以 sn 为键 upsert Publication（同步正式标题/URL/发表时间）
-          → 写入 ArticleStat（同统计日重复上传覆盖，不累加）→ 跳转认领页。
-    统计日可由用户指定，补传漏传的那天时填对应日期即可。
-    """
-    if request.method == "POST":
-        form = forms.StatsUploadForm(request.POST, request.FILES)
-        if form.is_valid():
-            stat_day = form.cleaned_data["stat_day"]
-            try:
-                rows = stats_import.parse_xls(form.cleaned_data["file"])
-            except ValidationError as exc:
-                messages.error(request, exc.messages[0])
-            else:
-                target_day = stat_day - timedelta(days=7)
-                targets = [row for row in rows if row["published_day"] == target_day]
-                with transaction.atomic():
-                    for row in targets:
-                        pub, _ = Publication.objects.update_or_create(sn=row["sn"], defaults={
-                            "title": row["title"], "url": row["url"], "mid": row["mid"],
-                            "idx": row["idx"], "published_at": timezone.make_aware(row["published_at"]),
-                        })
-                        ArticleStat.objects.update_or_create(publication=pub, stat_day=stat_day, defaults={
-                            "read_count": row["read_count"], "share_count": row["share_count"],
-                            "follow_count": row["follow_count"], "deliver_count": row["deliver_count"],
-                            "read_completion": row["read_completion"],
-                        })
-                if not targets:
-                    messages.warning(request, f"表格中没有 {target_day:%Y-%m-%d} 发布的文章（统计日 {stat_day:%Y-%m-%d} 往前七天）。")
-                else:
-                    messages.success(request, f"已导入 {len(targets)} 篇 {target_day:%Y-%m-%d} 发布的文章，请认领作者。")
-                return redirect(f"{reverse('stats_claim')}?day={stat_day.isoformat()}")
-    else:
-        form = forms.StatsUploadForm(initial={"stat_day": timezone.localdate()})
-    return screen(request, "stats_upload.html", "数据统计 · 上传", "stats", form=form)
-
-
-@access("chief")
-def stats_claim(request):
-    """为指定统计日的推文认领作者，把「正式推文 ↔ 作者」关系沉淀到 Publication。
-
-    - GET  列出该统计日的推文，作者下拉按作者表生成，候选稿件按目标发表日推荐。
-    - POST 批量写回 author / claimed_by / claimed_at 及关联稿件；作者留空即视为
-           非投稿推文，不写入作者，统计时天然被过滤。认领一次后同 sn 自动带出。
-    """
-    day = date_value(request.GET.get("day")) or timezone.localdate()
-    items = list(ArticleStat.objects.filter(stat_day=day).select_related("publication", "publication__author")
-                 .prefetch_related("publication__manuscripts").order_by("-publication__published_at", "-pk"))
-    if request.method == "POST":
-        with transaction.atomic():
-            for item in items:
-                pub = item.publication
-                author_pk = request.POST.get(f"author_{pub.pk}", "").strip()
-                manuscripts = [int(pk) for pk in request.POST.getlist(f"manuscripts_{pub.pk}") if pk.isdigit()]
-                if author_pk.isdigit() and Author.objects.filter(pk=int(author_pk)).exists():
-                    pub.author_id = int(author_pk)
-                    pub.claimed_by = request.user
-                    pub.claimed_at = timezone.now()
-                else:
-                    pub.author_id = None
-                    pub.claimed_by = None
-                    pub.claimed_at = None
-                pub.save(update_fields=["author", "claimed_by", "claimed_at"])
-                pub.manuscripts.set(manuscripts)
-            audit(request.user, "认领推文作者", f"统计日 {day:%Y-%m-%d} · {len(items)} 篇")
-        messages.success(request, "作者认领已保存。")
-        return redirect(f"{reverse('stats_claim')}?day={day.isoformat()}")
-    authors = Author.objects.filter(active=True).order_by("name", "pk")
-    target_day = day - timedelta(days=7)
-    candidates = list(Manuscript.objects.filter(state=Manuscript.State.PUBLISHED,
-                      published_at__date__range=(target_day - timedelta(days=2), target_day + timedelta(days=2)))
-                      .select_related("author", "channel").order_by("published_at", "pk"))
-    for item in items:
-        item.completion_pct = item.read_completion * 100
-        item.linked_ids = set(item.publication.manuscripts.values_list("pk", flat=True))
-    return screen(request, "stats_claim.html", "数据统计 · 认领作者", "stats",
-                  items=items, authors=authors, candidates=candidates, day=day, target_day=target_day)
-
-
-@access("chief")
-def stats_report(request):
-    """展示统计结果：按统计日 / 作者筛选，汇总篇数、阅读、关注与平均完读率。
-
-    仅统计已认领作者的推文（排除 author 为空的非投稿推文），避免运营类推文拉高均值。
-    完读率以百分比展示；带 export 参数时导出 CSV。
-    """
-    items = ArticleStat.objects.select_related("publication", "publication__author").exclude(publication__author__isnull=True)
-    day = date_value(request.GET.get("day"))
-    author_pk = request.GET.get("author", "").strip()
-    if day:
-        items = items.filter(stat_day=day)
-    if author_pk.isdigit():
-        items = items.filter(publication__author_id=int(author_pk))
-    items = items.order_by("-stat_day", "publication__author__name", "-pk")
-    for item in items:
-        item.completion_pct = item.read_completion * 100
-    totals = {
-        "count": items.count(),
-        "read": sum(i.read_count for i in items),
-        "follow": sum(i.follow_count for i in items),
-        "completion": (sum(i.read_completion for i in items) / items.count() * 100) if items.count() else 0,
-    }
-    if request.GET.get("export"):
-        rows = [(i.stat_day.isoformat(), i.publication.author.name, i.publication.title,
-                 i.publication.published_at.astimezone().strftime("%Y-%m-%d %H:%M") if i.publication.published_at else "",
-                 i.read_count, i.follow_count, f"{i.read_completion * 100:.1f}%") for i in items]
-        return reporting.download(f"article-stats-{day or 'all'}",
-                                  ["统计日", "作者", "推文标题", "发表时间", "阅读人数", "阅读后关注人数", "完读率"], rows)
-    days = ArticleStat.objects.order_by("-stat_day").values_list("stat_day", flat=True).distinct()[:30]
-    return screen(request, "stats_report.html", "数据统计 · 结果", "stats",
-                  items=items, totals=totals, days=days,
-                  authors=Author.objects.filter(pk__in=ArticleStat.objects.exclude(publication__author__isnull=True)
-                                               .values_list("publication__author_id", flat=True)).order_by("name"),
-                  day=day, author_pk=author_pk)
