@@ -2,11 +2,9 @@
 <div class="intro intro-row"><div><h1>推文数据统计</h1><p>每日采集 · 北京时间　{% if stats_today %}今日已上传 · {{ stats_today.actor.label }} {{ stats_today.imported_at|date:"H:i" }}{% else %}今日尚未上传{% endif %}</p></div>
 {% if section != 'upload' %}<a class="button primary" href="{% url 'stats_upload' %}">＋ 上传统计表</a>{% endif %}</div>
 <nav class="stat-tabs" aria-label="统计导航">
-{% if user.can_manage %}
 <a {% if section == 'dashboard' %}aria-current="page"{% endif %} href="{% url 'stats' %}{% if mode_name %}{% querystring page=None %}{% endif %}">统计总览</a>
 <a {% if section == 'report' and not author_view %}aria-current="page"{% endif %} href="{% url 'stats_report' %}{% if mode_name %}{% querystring page=None %}{% endif %}">推文明细</a>
 <a {% if author_view %}aria-current="page"{% endif %} href="{% url 'stats_authors' %}{% if mode_name %}{% querystring page=None %}{% endif %}">作者贡献</a>
-{% else %}<a href="{% url 'stats_upload' %}" {% if section == 'upload' %}aria-current="page"{% endif %}>每日上传</a>{% endif %}
 <a {% if section == 'claim' or section == 'detail' %}aria-current="page"{% endif %} href="{% url 'stats_claim' %}">作者认领{% if stats_pending %} · {{ stats_pending }}{% endif %}</a>
 <a {% if section == 'history' %}aria-current="page"{% endif %} href="{% url 'stats_history' %}">导入记录</a>
 </nav>

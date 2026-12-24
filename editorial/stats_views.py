@@ -28,8 +28,6 @@ def show(request, section, **values):
 
 @access("stats")
 def stats_dashboard(request):
-    if not request.user.can_manage:
-        return redirect("stats_upload")
     data = stats_reporting.report(request.GET)
     recent = StatsImportBatch.objects.select_related("actor").first()
     data["authors"] = [a for a in data["authors"] if a["count"]]
@@ -49,12 +47,12 @@ def results(request, authors=False):
     return show(request, "report", **data, author_view=authors, page=page(request, listing))
 
 
-@access("chief")
+@access("stats")
 def stats_report(request):
     return results(request)
 
 
-@access("chief")
+@access("stats")
 def stats_authors(request):
     return results(request, True)
 

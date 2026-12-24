@@ -247,14 +247,17 @@ class StatisticsTests(TestCase):
                 "report/",
                 "authors/",
                 "report/?export=1",
+                "authors/?export=1",
                 f"claim/{Publication.objects.get().pk}/",
             ):
-                self.assertEqual(
-                    self.client.get("/stats/" + url).status_code,
-                    (302 if not url else 403 if url.startswith(("authors/", "report/")) else 200)
-                    if role == "editor"
-                    else 200,
-                )
+                response = self.client.get("/stats/" + url)
+                self.assertEqual(response.status_code, 200)
+                if "export=" in url:
+                    self.assertTrue(response["Content-Type"].startswith("text/csv"))
+                    self.assertIn("attachment", response["Content-Disposition"])
+                elif not url:
+                    self.assertContains(response, "/stats/report/")
+                    self.assertContains(response, "/stats/authors/")
 
 
 @skipUnless(connection.vendor == "postgresql", "Requires PostgreSQL transactions")
