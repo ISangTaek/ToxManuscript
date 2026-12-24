@@ -1,3 +1,4 @@
+{% if summary.date_notice %}<p class="accent">{{ summary.date_notice }}</p>{% endif %}
 {% if summary.reused %}<p class="notice error">其他日期已使用内容相同的文件，请核实确实是不同日期的独立导出。</p>{% endif %}
 {% for msg in summary.errors %}<p class="accent">{{ msg }}</p>{% endfor %}
 {% for title in summary.missing %}<p class="accent">当日七日到期，本表未包含《{{ title }}》</p>{% endfor %}

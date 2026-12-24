@@ -39,7 +39,7 @@ class Index:
             return
         self.used = defaultdict(set)
         self.linked = set()
-        for work, pub in Publication.manuscripts.through.objects.values_list(
+        for work, pub in Publication.manuscripts.through.objects.filter(publication__stats_archived=False).values_list(
             "manuscript_id", "publication_id"
         ):
             self.used[work].add(pub)

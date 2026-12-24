@@ -262,7 +262,7 @@ def search(query):
         | Q(versions__body_title__icontains=query)
         | Q(versions__attachment__name__icontains=query)
         | Q(versions__byline__icontains=query)
-        | Q(publications__title__icontains=query)
+        | Q(publications__title__icontains=query, publications__stats_archived=False)
         | Q(author__name__icontains=query)
         | Q(author__pen__icontains=query)
         | Q(author__pen_aliases__icontains=query)

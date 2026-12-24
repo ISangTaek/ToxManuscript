@@ -2,8 +2,9 @@
 
 import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import xlrd
 from django.core.exceptions import ValidationError
@@ -130,12 +131,12 @@ def parse_xls(raw, day, collected_time=None, *, late_rows=None):
             latest = max(t for _, t in late)
             chosen = day.isoformat() + (collected_time.strftime(" %H:%M") if collected_time else "")
             errors.extend(
-                f"第 {i} 行 · 发表 {stamp:%Y-%m-%d %H:%M}，晚于下载时间 {chosen}" for i, stamp in late
+                f"第 {i} 行 · 发表 {stamp:%Y-%m-%d %H:%M}，晚于统计日期 {chosen}" for i, stamp in late
             )
             if not rows:
                 raise ValidationError(
-                    f"没有有效数据。有 {len(late)} 行晚于填写的下载时间 {chosen}（行号 {lines}）。"
-                    f"最晚发表时间为 {latest:%Y-%m-%d %H:%M}。若为次日下载，请按报表截止日填写并选择次日下载。"
+                    f"没有有效数据。有 {len(late)} 行晚于填写的统计日期 {chosen}（行号 {lines}）。"
+                    f"最晚发表时间为 {latest:%Y-%m-%d %H:%M}。请选择与这份报表对应的统计日期。"
                 )
         if not rows:
             raise ValidationError(["没有有效数据。", *errors[:10]])
@@ -144,3 +145,49 @@ def parse_xls(raw, day, collected_time=None, *, late_rows=None):
         return rows, errors
     finally:
         book.release_resources()
+
+
+def file_day(name, today):
+    """Use Beijing end day for WeChat ranges. Ambiguity requires explicit input."""
+    value = name.rsplit(".", 1)[0]
+    total = re.fullmatch(r"total_(\d{10}|\d{13})_(\d{10}|\d{13})(?:\s*\(\d+\))?", value, re.I)
+    try:
+        short = re.fullmatch(
+            r"(?:推文统计|统计|数据)?[_ ]?(?:(\d{2})(\d{2})|(\d{1,2})[月._-](\d{1,2})日?)(?:\s*\(\d+\))?",
+            value,
+        )
+        if short:
+            day = date(today.year, int(short[1] or short[3]), int(short[2] or short[4]))
+            if day > today:
+                return None, "按今年计算晚于今天，跨年补传请指定完整日期"
+            return day, "文件名月日（按今年推定，请核对年份）"
+        if total:
+            stamps = [int(x) / (1000 if len(x) == 13 else 1) for x in total.groups()]
+            if stamps[0] > stamps[1]:
+                return None, "起始时间晚于结束时间"
+            days = [datetime.fromtimestamp(n, ZoneInfo("Asia/Shanghai")).date() for n in stamps]
+            label = "微信导出区间结束日"
+        else:
+            found = list(
+                re.finditer(
+                    r"(?<!\d)(\d{4})(?:[-_.年/](\d{1,2})[-_.月/](\d{1,2})日?|(\d{2})(\d{2}))(?!\d)",
+                    value,
+                )
+            )
+            if not found:
+                return None, "文件名没有可识别日期"
+            if len(found) > 2:
+                return None, "文件名中有多个日期"
+            if len(found) == 2 and not re.fullmatch(
+                r"\s*(?:至|到|~|～|_|-|—|to)\s*", value[found[0].end() : found[1].start()], re.I
+            ):
+                return None, "两个日期的含义不明确"
+            days = [date(int(x[1]), int(x[2] or x[4]), int(x[3] or x[5])) for x in found]
+            label = "日期范围结束日" if len(days) > 1 else "文件名日期"
+        if days[0] > days[-1]:
+            return None, "文件名日期范围倒置"
+        if days[0].year < 2012 or days[-1] > today:
+            return None, "日期过早或晚于今天"
+        return days[-1], label
+    except (ValueError, OverflowError, OSError):
+        return None, "文件名日期无效"

@@ -446,3 +446,27 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .word-heading p {margin:7px 0}
 .word-heading details {margin-top:10px;font-size:13px}
 .word-heading textarea {width:100%}
+
+.date-switch {position:relative;display:grid;grid-template-columns:1fr 1fr;background:#ebe8e3;border-radius:10px;padding:4px}
+.date-switch[hidden],#day-picker[hidden],#one-day[hidden]{display:none}
+.date-switch input {position:absolute;opacity:0;height:1px;width:1px}
+.date-switch label {position:relative;z-index:1;padding:11px 3px;text-align:center;font-size:14px;font-weight:600;cursor:pointer}
+.date-switch input:checked+label {color:white}
+.date-switch input:focus-visible+label {outline:2px solid var(--amber)}
+.date-switch span {position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);background:var(--navy);border-radius:7px;transition:transform .2s ease}
+#today:checked~span {transform:translateX(100%)}
+.upload-box,.file-check {display:grid;gap:8px;padding:16px;border-radius:8px;border:1px solid var(--line);overflow-wrap:anywhere;min-width:0}
+.upload-box {border:1px dashed #9cabc1;background:#f7f8fb}
+.upload-box input{width:100%;min-width:0}
+.file-check small,.upload-box small{color:var(--muted)}
+.month-title,.cal-legend {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.month-title strong {font:600 20px var(--serif)}
+.month-title a {font-size:22px;padding:0 10px}
+.stat-month a,.stat-month span {display:flex;align-items:center;justify-content:center;min-height:35px;gap:2px;font-variant-numeric:tabular-nums}
+.stat-month small {font-size:11px;color:inherit}
+.stat-month .current{box-shadow:inset 0 0 0 2px var(--navy)}
+.stat-month a:hover{outline:1px solid var(--blue)}
+.cal-legend {font-size:12px;margin-top:14px}
+.cal-legend span:nth-child(3){color:var(--red)}
+.upload-calendar p,.stat-gaps p {font-size:13px;overflow-wrap:anywhere}
+@media(max-width:520px){.date-switch label{font-size:12px}.file-check,.upload-box{padding:10px}}

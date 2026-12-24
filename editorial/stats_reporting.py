@@ -133,7 +133,7 @@ def report(params):
         excluded=sum(p.claim_status == "excluded" for p in pubs),
         missing=sum(p.issue == "缺失七日数据" for p in gaps),
         channels=Channel.objects.all(),
-        people=Author.objects.filter(publications__isnull=False).distinct(),
+        people=Author.objects.filter(publications__stats_archived=False).distinct(),
         positions=Publication.objects.order_by("idx").values_list("idx", flat=True).distinct(),
     )
 

@@ -430,6 +430,11 @@ class System(models.Model):
         return cls.objects.get_or_create(pk=1)[0]
 
 
+class VisiblePublications(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(stats_archived=False)
+
+
 class Publication(models.Model):
     """公众号推文档案：以微信文章 sn 为唯一身份，承接系统外产生的正式标题。"""
     class Status(models.TextChoices):
@@ -437,6 +442,9 @@ class Publication(models.Model):
         CLAIMED = "claimed", "已认领"
         EXCLUDED = "excluded", "非投稿"
 
+    stats_archived = models.BooleanField(default=False)
+    objects = VisiblePublications()
+    all_objects = models.Manager()
     match_kind = models.CharField(max_length=12, blank=True, db_index=True)
     match_info = models.JSONField(default=dict, blank=True)
     biz = models.CharField(max_length=100, blank=True)
@@ -484,6 +492,12 @@ class ArticleStat(models.Model):
 
 
 class StatsImportBatch(models.Model):
+    revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(Account, null=True, on_delete=models.PROTECT,related_name="+")
+    @property
+    def archive_name(self):
+        return f"未毒先知_推文统计_{self.day:%Y-%m-%d}_批次{self.pk:05d}.xls"
+
     filename = models.CharField(max_length=255)
     digest = models.CharField(max_length=64, db_index=True)
     actor = models.ForeignKey(Account, on_delete=models.PROTECT)
@@ -494,7 +508,14 @@ class StatsImportBatch(models.Model):
 
     class Meta:
         ordering = ["-imported_at", "-pk"]
-        constraints = [models.UniqueConstraint(fields=["day", "digest"], name="unique_daily_file")]
+        constraints = [models.UniqueConstraint(fields=["day", "digest"], condition=models.Q(revoked_at__isnull=True), name="unique_active_daily_file")]
+
+
+class StatsArchive(models.Model):
+    batch = models.OneToOneField(StatsImportBatch,null=True,on_delete=models.PROTECT,related_name="archive")
+    created = models.DateTimeField(default=timezone.now)
+    payload = models.BinaryField()
+    journal = models.JSONField(default=dict)
 
 
 class MatchEvent(models.Model):

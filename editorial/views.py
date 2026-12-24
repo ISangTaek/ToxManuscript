@@ -77,7 +77,7 @@ def screen(request, template, title, active, **values):
     if request.user.can_upload_stats:
         config = System.current()
         today = timezone.localdate()
-        last = StatsImportBatch.objects.filter(day=today).select_related("actor").first()
+        last = StatsImportBatch.objects.filter(day=today, revoked_at=None).select_related("actor").first()
         values.update(stats_today=last, stats_pending=Publication.objects.filter(claim_status="pending").count(),
                       stats_due=not last and config.stats_reminder and timezone.localtime().hour >= config.stats_hour,
                       stats_hour=config.stats_hour)

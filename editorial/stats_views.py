@@ -1,10 +1,13 @@
 import calendar
+from collections import Counter, defaultdict
 from datetime import timedelta
+from io import BytesIO
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -12,8 +15,16 @@ from django.views.decorators.http import require_http_methods
 
 from . import stats_claims, stats_matching, stats_reporting, stats_service
 from .forms import StatsUploadForm
-from .models import Author, Channel, Manuscript, Publication, StatsImportBatch
+from .models import (
+    Author,
+    Channel,
+    Manuscript,
+    Publication,
+    StatsArchive,
+    StatsImportBatch,
+)
 from .publishing import date_value
+from .stats_import import file_day
 from .views import access, screen
 from .word_titles import search
 from .workflow import audit
@@ -24,13 +35,15 @@ def page(request, items):
 
 
 def show(request, section, **values):
+    if section in {"dashboard", "upload", "history"}:
+        values.update(matrix(request))
     return screen(request, f"stats_{section}.html", "推文数据统计", "stats", section=section, **values)
 
 
 @access("stats")
 def stats_dashboard(request):
     data = stats_reporting.report(request.GET)
-    recent = StatsImportBatch.objects.select_related("actor").first()
+    recent = StatsImportBatch.objects.filter(revoked_at=None).select_related("actor").first()
     data["authors"] = [a for a in data["authors"] if a["count"]]
     return show(request, "dashboard", **data, recent=data["rows"][:10], last_batch=recent)
 
@@ -61,35 +74,90 @@ def stats_authors(request):
 @access("stats")
 @require_http_methods(["GET", "POST"])
 def stats_upload(request):
-    form = StatsUploadForm(initial={"stat_day": timezone.localdate()})
-    stats_reporting.activation()
+    today = timezone.localdate()
+    picked = date_value(request.GET.get("day"))
+    if not picked or not 2012 <= picked.year or picked > today:
+        picked = today
+    form = StatsUploadForm(
+        initial={"period": "past" if picked < today else "today", "stat_day": picked}
+    )
     if request.method == "POST":
-        try:
-            if request.POST.get("ticket"):
-                batch, created = stats_service.commit(
-                    request.user, request.POST["ticket"], request.POST.get("accept") == "1"
+        if request.POST.get("inspect"):
+            return JsonResponse(
+                {"files": [file_day(name[:255], today) for name in request.POST.getlist("names")[:31]]}
+            )
+        tickets = request.POST.getlist("ticket")
+        if tickets:
+            try:
+                results = stats_service.commit_many(
+                    request.user, tickets, request.POST.get("accept") == "1"
                 )
-                messages.success(
-                    request,
-                    ("导入完成" if created else "已导入，未重复写入")
-                    + f" · 批次 #{batch.pk} · 有效 {batch.summary['valid']} 篇",
-                )
-                if created and batch.summary.get("matches"):
-                    counts = batch.summary["matches"]
-                    messages.success(request, match_message(counts))
-                    if not counts["review"] and not counts["missing"]:
-                        return redirect("stats")
-                return redirect(reverse("stats_claim") + f"?batch={batch.pk}&state=pending")
-            form = StatsUploadForm(request.POST, request.FILES)
-            if form.is_valid():
-                return show(request, "upload", **stats_service.preview(request.user, form.cleaned_data))
-        except ValidationError as exc:
-            for msg in exc.messages:
-                messages.error(request, msg)
-            if isinstance(exc, stats_service.Conflict):
+            except ValidationError as exc:
+                messages.error(request, exc.messages[0])
                 response = show(request, "upload", form=form)
-                response.status_code = 409
+                response.status_code = 409 if isinstance(exc, stats_service.Conflict) else 400
                 return response
+            if len(results) > 1:
+                messages.success(
+                    request, f"已导入 {sum(int(n) for _, n in results)} 份报表，所选批次全部核验完成。"
+                )
+                return redirect("stats_history")
+            batch, created = results[0]
+            messages.success(
+                request, ("导入完成" if created else "已导入，未重复写入") + " · " + batch.archive_name
+            )
+            if created and batch.summary.get("matches"):
+                counts = batch.summary["matches"]
+                messages.success(request, match_message(counts))
+                if not counts["review"] and not counts["missing"]:
+                    return redirect("stats")
+            return redirect(reverse("stats_claim") + f"?batch={batch.pk}&state=pending")
+        files = request.FILES.getlist("file")
+        if not 1 <= len(files) <= 31 or sum(f.size for f in files) > 60 * 1024 * 1024:
+            messages.error(request, "每次请选择 1 至 31 份 XLS，合计不超过 60 MB。")
+        else:
+            results = []
+            bulk = len(files) > 1
+            for index, file in enumerate(files):
+                guess, label = file_day(file.name, today)
+                try:
+                    post = request.POST.copy()
+                    if bulk or not (post.get("period") or post.get("stat_day")):
+                        chosen = post.get(f"date_{index}", guess.isoformat() if guess else "")
+                        if not chosen:
+                            raise ValidationError(label + "，请补选日期后再预览。")
+                        post["stat_day"] = chosen
+                        post["period"] = "today" if chosen == today.isoformat() else "past"
+                    current = StatsUploadForm(post, {"file": file})
+                    if not current.is_valid():
+                        raise ValidationError(
+                            [str(e) for errors in current.errors.values() for e in errors]
+                        )
+                    cleaned = current.cleaned_data
+                    if guess != cleaned["stat_day"]:
+                        cleaned["date_notice"] = (
+                            f"{label} {guess or ''}，请核实所选日期。"
+                            if guess
+                            else label + "，请核实所选日期。"
+                        )
+                    cleaned["bulk"] = bulk
+                    item = stats_service.preview(request.user, cleaned)
+                except ValidationError as exc:
+                    item = {"filename": file.name, "problem": " · ".join(exc.messages)}
+                results.append(item)
+            if not bulk:
+                if results[0].get("problem"):
+                    messages.error(request, results[0]["problem"])
+                else:
+                    return show(request, "upload", form=form, **results[0])
+            else:
+                days = Counter(i["day"] for i in results if i.get("ticket"))
+                hashes = Counter(i["digest"] for i in results if i.get("ticket"))
+                for item in results:
+                    if "ticket" in item:
+                        item["duplicate"] = days[item["day"]] > 1
+                        item["identical"] = hashes[item["digest"]] > 1
+                return show(request, "upload", form=form, previews=results, valid=sum(days.values()))
     return show(request, "upload", form=form)
 
 
@@ -124,7 +192,7 @@ def stats_claim(request):
     batch_id = request.GET.get("batch", "")
     batch = None
     if batch_id.isdecimal() and len(batch_id) <= 18:
-        batch = get_object_or_404(StatsImportBatch, pk=batch_id)
+        batch = get_object_or_404(StatsImportBatch, pk=batch_id, revoked_at=None)
         if "articles" in batch.summary:
             pubs = pubs.filter(sn__in=batch.summary["articles"])
         else:
@@ -216,7 +284,6 @@ def detail(request, pk):
 @require_http_methods(["GET", "POST"])
 def history(request):
     config = stats_reporting.activation()
-    today = timezone.localdate()
     if request.method == "POST":
         if not request.user.can_manage:
             raise PermissionDenied
@@ -228,45 +295,101 @@ def history(request):
             audit(request.user, "修改统计提醒", f"{config.stats_hour} 时 · {config.stats_reminder}")
             return redirect("stats_history")
         messages.error(request, "请选择有效小时。")
-    month = (date_value(request.GET.get("month")) or today).replace(day=1)
-    if not 2012 <= month.year <= today.year + 1:
-        month = today.replace(day=1)
-    batches = StatsImportBatch.objects.select_related("actor")
-    dates = {b.day for b in batches.filter(day__year=month.year, day__month=month.month)}
-    warn = {
-        b.day
-        for b in batches.filter(day__in=dates)
-        if b.summary.get("errors") or b.summary.get("missing")
-    }
-    weeks = [
-        [
-            (
-                d,
-                "blank"
-                if d.month != month.month
-                else "warn"
-                if d in warn
-                else "done"
-                if d in dates
-                else "off"
-                if d < config.stats_start or d > today
-                else "today"
-                if d == today
-                else "late",
-            )
-            for d in week
-        ]
-        for week in calendar.Calendar().monthdatescalendar(month.year, month.month)
-    ]
+    batches = StatsImportBatch.objects.select_related("actor", "revoked_by")
     if day := date_value(request.GET.get("day")):
         batches = batches.filter(day=day)
-    return show(
-        request,
-        "history",
+    listing = page(request, batches)
+    archived = set(
+        StatsArchive.objects.filter(batch__in=list(listing)).values_list("batch_id", flat=True)
+    )
+    for b in listing:
+        b.has_file = b.pk in archived
+        b.allowed = not b.revoked_at and stats_service.can_revoke(request.user, b)
+    return show(request, "history", page=listing, config=config, selected=day)
+
+
+def matrix(request):
+    today = timezone.localdate()
+    month = (
+        date_value(request.GET.get("month")) or date_value(request.GET.get("day")) or today
+    ).replace(day=1)
+    if not 2012 <= month.year <= today.year + 1:
+        month = today.replace(day=1)
+    start = min(
+        stats_reporting.activation().stats_start,
+        StatsImportBatch.objects.order_by("day").values_list("day", flat=True).first() or today,
+    )
+    dates = defaultdict(list)
+    for b in StatsImportBatch.objects.filter(
+        day__year=month.year, day__month=month.month, revoked_at=None
+    ).only("summary", "day"):
+        dates[b.day].append(b)
+    counts = Counter()
+    weeks = []
+    for week in calendar.Calendar().monthdatescalendar(month.year, month.month):
+        row = []
+        for day in week:
+            if day.month != month.month:
+                kind = "blank"
+            elif dates[day]:
+                kind = (
+                    "warn"
+                    if any(b.summary.get("errors") or b.summary.get("missing") for b in dates[day])
+                    else "done"
+                )
+            elif day > today:
+                kind = "future"
+            elif day == today:
+                kind = "today"
+            elif day < start:
+                kind = "off"
+            else:
+                kind = "late"
+            counts[kind] += 1
+            row.append((day, kind, len(dates[day])))
+        weeks.append(row)
+    return dict(
         weeks=weeks,
         month=month,
-        config=config,
         prev=month - timedelta(days=1),
-        next=month + timedelta(days=32),
-        page=page(request, batches),
+        next=(month + timedelta(days=32)).replace(day=1),
+        done_days=counts["done"] + counts["warn"],
+        late_days=counts["late"],
+        yesterday=today - timedelta(days=1),
     )
+
+
+@access("stats")
+@require_http_methods(["GET"])
+def archive_download(request, pk):
+    item = get_object_or_404(StatsArchive.objects.select_related("batch"), batch_id=pk)
+    audit(request.user, "下载统计原表", item.batch.archive_name)
+    response = FileResponse(
+        BytesIO(bytes(item.payload)),
+        as_attachment=True,
+        filename=item.batch.archive_name,
+        content_type="application/vnd.ms-excel",
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@access("stats")
+@require_http_methods(["GET", "POST"])
+def undo_import(request, pk):
+    batch = get_object_or_404(StatsImportBatch, pk=pk)
+    if not stats_service.can_revoke(request.user, batch):
+        raise PermissionDenied
+    try:
+        rows, journal = stats_service.impact(batch)
+        if request.method == "POST":
+            if request.POST.get("confirm") != str(pk):
+                raise ValidationError("请确认撤销批次。")
+            stats_service.revoke(request.user, pk)
+            messages.success(request, f"批次 #{pk} 已撤销，日历和报表已更新，可重新上传。")
+            return redirect(reverse("stats_history") + f"?day={batch.day}")
+        restored = sum(bool(i["previous"]) for i in journal.values())
+        return show(request, "undo", batch=batch, restored=restored, removed=len(rows) - restored)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(reverse("stats_history") + f"?day={batch.day}")
