@@ -45,11 +45,14 @@ def description(pub):
 @transaction.atomic
 def claim(actor, pk, data):
     desk_lock()
-    pub = Publication.objects.select_for_update().get(pk=pk)
+    pub = Publication.objects.select_for_update().filter(pk=pk).first()
+    if not pub:
+        raise Conflict("推文已撤销或不存在，请刷新列表。")
     authorize(actor)
     if str(pub.revision) != data.get("revision"):
         who = pub.claimed_by.label if pub.claimed_by else "其他操作人"
         raise Conflict(f"{who} 已更新这篇推文。未覆盖新记录，请核对当前归属与原选择。")
+    was_excluded = pub.claim_status == "excluded"
     before = description(pub)
     status = data.get("status")
     if status not in Publication.Status.values:
@@ -107,12 +110,12 @@ def claim(actor, pk, data):
         "works": sorted(ids),
         "work": next(iter(ids)) if len(ids) == 1 and status == "claimed" else None,
     }
-    matching.record(
-        pub,
-        actor,
-        {"claimed": "人工确认", "pending": "撤销匹配", "excluded": "标记非投稿"}[status],
-        pub.match_info,
-    )
+    action = {
+        "claimed": "人工确认",
+        "pending": "放回待处理区" if was_excluded else "撤销匹配",
+        "excluded": "修改排除原因" if was_excluded else "移入排除区",
+    }[status]
+    matching.record(pub, actor, action, pub.match_info)
     pub.claimed_by, pub.claimed_at = actor, timezone.now()
     pub.revision += 1
     pub.save(
@@ -130,7 +133,7 @@ def claim(actor, pk, data):
     )
     audit(
         actor,
-        "更新推文归属",
+        action if status == "excluded" or was_excluded else "更新推文归属",
         f"#{pk} {pub.title} · 状态 / 作者编号 / 栏目编号 / 备注 / 原稿：{before} → {after}",
     )
     return True

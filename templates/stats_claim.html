@@ -1,20 +1,32 @@
 {% extends 'stats_layout.html' %}{% block stats %}
-<div class="panel-head">
-<div><h2>稿件匹配</h2><span>仅自动关联已发表原稿。已确认、已撤销和非投稿记录受保护。</span></div>
+{% if state == 'excluded' %}
+<div class="panel-head"><div><h2>排除区</h2><span>共 {{ page.paginator.count }} 篇 · 不参与七日统计、作者贡献或自动匹配。采集数据保留，放回后需人工核对。</span></div>
+<a class="button small" href="{% url 'stats_claim' %}">待处理区 →</a></div>
+{% else %}<div class="panel-head">
+<div><h2>稿件匹配</h2><span>仅自动关联已发表原稿。已确认、已撤销和排除区记录受保护。</span></div>
 <form method="post">{% csrf_token %}<button class="button primary" name="action" value="rematch" title="重新检查全部历史待处理推文，不受当前筛选条件限制">一键自动匹配</button></form>
 </div>
-<p class="stat-caption match-note">一键匹配涵盖全部历史待处理推文。勾选确认只处理本页选中的推荐。</p>
-<form class="toolbar filter">
+<p class="stat-caption match-note">一键匹配涵盖全部历史待处理推文。勾选确认只处理本页选中的推荐。一键排除会解除作者和原稿关联，未选择原因时记为「其他」。</p>
+{% endif %}<form class="toolbar filter">
+{% if state == 'excluded' %}<label>排除原因 <select name="reason"><option value="">全部原因</option><option {% if request.GET.reason == '转载' %}selected{% endif %}>转载</option><option {% if request.GET.reason == '多人合作供稿' %}selected{% endif %}>多人合作供稿</option><option {% if request.GET.reason == '其他' %}selected{% endif %}>其他</option></select></label>{% endif %}
 <input type="hidden" name="state" value="{{ state }}">
 {% if batch %}<input type="hidden" name="batch" value="{{ batch.pk }}"><strong>批次 #{{ batch.pk }}</strong>{% endif %}
 <label>采集日 <input type="date" name="day" value="{{ request.GET.day }}"></label>
 <input type="search" placeholder="标题、姓名或笔名" name="q" value="{{ request.GET.q }}">
-<button class="button">查询</button><a href="?state=all">查看全部历史</a>
+<button class="button">查询</button>{% if state == 'excluded' %}<a href="?state=excluded">重置筛选</a>{% else %}<a href="?state=all">查看全部历史</a>{% endif %}
 </form>
+{% if state == 'excluded' %}
+<section class="panel table-wrap match-list"><table><thead><tr><th>微信推文</th><th>排除原因</th><th>操作人及时间</th><th>操作</th></tr></thead>
+<tbody>{% for p in page %}<tr>
+<td data-label="微信推文"><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>发表于 {{ p.published_at|date:"Y-m-d H:i" }}</small></td>
+<td data-label="排除原因">{{ p.exclude_reason|default:"未注明" }}</td><td data-label="操作人及时间">{{ p.claimed_by.label|default:"系统" }}<small>{{ p.claimed_at|date:"Y-m-d H:i:s" }}</small></td>
+<td data-label="操作">{% include "parts/stats_exclusion.html" %}<a href="{% url 'stats_detail' p.pk %}">查看记录</a></td>
+</tr>{% empty %}<tr><td colspan="4" class="empty">当前范围暂无排除记录。</td></tr>{% endfor %}</tbody></table></section>
+{% else %}
 <nav class="stat-tabs" aria-label="匹配结果">
 {% for key,label,n in tabs %}<a href="{% querystring state=key page=None %}" {% if state == key %}aria-current="page"{% endif %}>{{ label }} · {{ n }}</a>{% endfor %}
 </nav>
-<form method="post">{% csrf_token %}
+<form method="post" id="confirm-candidates">{% csrf_token %}</form>
 <section class="panel table-wrap match-list"><table><thead><tr><th>微信推文</th><th>系统原稿与作者</th><th>匹配依据</th><th>操作</th></tr></thead>
 <tbody>{% for p in page %}{% with i=p.match_info w=p.recommended %}
 <tr>
@@ -22,14 +34,14 @@
 <td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ i.original|default:w.display_title }}</a>
 <small>{{ w.author.name }} · {{ w.author.pen }} · {{ w.channel.name }} · {{ w.get_state_display }} {{ w.published_at|date:"Y-m-d" }}</small>
 {% else %}{{ p.author.name|default:"—" }} {{ p.channel.name }}<small>{{ p.exclude_reason }}</small>{% endif %}</td>
-<td data-label="匹配依据">{% if p.match_kind == 'auto' %}自动匹配{% elif p.claim_status == 'claimed' %}人工确认{% elif p.claim_status == 'excluded' %}非投稿{% elif p.match_kind == 'blocked' %}已撤销 · 人工保护{% elif w %}待核对{% else %}未匹配{% endif %}
+<td data-label="匹配依据">{% if p.match_kind == 'auto' %}自动匹配{% elif p.claim_status == 'claimed' %}人工确认{% elif p.claim_status == 'excluded' %}已排除{% elif p.match_kind == 'blocked' %}待核对 · 人工保护{% elif w %}待核对{% else %}未匹配{% endif %}
 {% if i.level %} · {% if i.source %}{{ i.source }}{% if i.version %} · 第 {{ i.version }} 版{% endif %} · {% endif %}{{ i.level }} 级<small>标题相似度 {{ i.similarity }}% · {{ i.evidence|join:"、" }}</small>{% endif %}
 {% if i.conflicts %}<small class="accent">{{ i.conflicts|join:"、" }}</small>{% endif %}
 <small>{{ i.reason }} {% if p.claimed_at %}{{ p.claimed_by.label|default:"系统" }}{% endif %} {{ p.claimed_at|date:"m-d H:i" }}</small></td>
-<td data-label="操作">{% if p.token %}<button class="button small" name="single" value="{{ p.token }}">确认匹配</button><label class="check"><input type="checkbox" name="selected" value="{{ p.token }}">批量勾选</label>{% endif %}
-<a class="button small" href="{% url 'stats_detail' p.pk %}">{% if p.claim_status == 'pending' %}核对归属{% else %}查看与更正{% endif %}</a></td>
+<td data-label="操作">{% if p.token %}<button class="button small" form="confirm-candidates" name="single" value="{{ p.token }}">确认匹配</button><label class="check"><input type="checkbox" form="confirm-candidates" name="selected" value="{{ p.token }}">批量勾选</label>{% endif %}
+<a class="button small" href="{% url 'stats_detail' p.pk %}">{% if p.claim_status == 'pending' %}核对归属{% else %}查看与更正{% endif %}</a>{% include "parts/stats_exclusion.html" %}</td>
 </tr>{% endwith %}{% empty %}<tr><td colspan="4" class="empty">当前范围没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table></section>
-{% if can_confirm %}<div class="toolbar"><button class="button" name="action" value="confirm">确认勾选的匹配</button></div>{% endif %}
-</form>
+{% if can_confirm %}<div class="toolbar"><button class="button" form="confirm-candidates" name="action" value="confirm">确认勾选的匹配</button></div>{% endif %}
+{% endif %}
 {% include 'parts/pager.html' %}
 {% endblock %}

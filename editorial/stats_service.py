@@ -101,6 +101,7 @@ def plan(data):
         writes.append((pub, attrs, update_meta, metrics))
     missing = list(
         Publication.objects.filter(published_at__date=due)
+        .exclude(claim_status="excluded")
         .exclude(sn__in=[r["sn"] for r in rows])
         .order_by("pk")
         .values_list("title", flat=True)

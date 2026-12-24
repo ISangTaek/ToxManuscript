@@ -1,0 +1,9 @@
+<form method="post" action="{% url 'stats_exclusion' p.pk %}{% querystring %}" class="stats-exclusion">{% csrf_token %}
+<input type="hidden" name="revision" value="{{ p.revision }}">
+<input type="hidden" name="source" value="{{ section }}">
+{% if p.claim_status == 'excluded' %}
+<button class="button small" name="action" value="restore">放回待处理区</button>
+{% else %}
+<select name="reason" aria-label="排除原因 · {{ p.title }}"><option value="">排除原因</option><option>转载</option><option>多人合作供稿</option><option>其他</option></select>
+<button class="button small" name="action" value="exclude" title="取消作者和原稿关联，移出七日统计与作者贡献，保留采集数据">一键排除</button>
+{% endif %}</form>

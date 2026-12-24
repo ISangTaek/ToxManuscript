@@ -37,6 +37,7 @@ def page(request, items):
 def show(request, section, **values):
     if section in {"dashboard", "upload", "history"}:
         values.update(matrix(request))
+    values["excluded_total"] = Publication.objects.filter(claim_status="excluded").count()
     return screen(request, f"stats_{section}.html", "推文数据统计", "stats", section=section, **values)
 
 
@@ -171,6 +172,46 @@ def match_message(counts):
 
 
 @access("stats")
+@require_http_methods(["POST"])
+def exclusion(request, pk):
+    action = request.POST.get("action")
+    target = {"claim": "stats_claim", "report": "stats_report", "dashboard": "stats"}.get(
+        request.POST.get("source"), "stats_claim"
+    )
+    back = reverse(target)
+    if request.POST.get("source") == "detail":
+        back = reverse("stats_detail", args=[pk])
+    if request.GET:
+        back += "?" + request.GET.urlencode()
+    try:
+        pub = get_object_or_404(Publication, pk=pk)
+        if action not in ("exclude", "restore") or (action == "restore") != (
+            pub.claim_status == "excluded"
+        ):
+            raise stats_service.Conflict("当前状态与操作不符，请刷新后重试。")
+        restore = action == "restore"
+        stats_claims.claim(
+            request.user,
+            pk,
+            {
+                "revision": request.POST.get("revision"),
+                "status": "pending" if restore else "excluded",
+                "reason": request.POST.get("reason", "").strip() or "其他",
+                "clear": True,
+                "unlink": True,
+            },
+        )
+        messages.success(
+            request,
+            f"《{pub.title}》"
+            + ("已放回待处理区，请人工核对归属。" if restore else "已移入排除区，可随时放回待处理区。"),
+        )
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+    return redirect(back)
+
+
+@access("stats")
 @require_http_methods(["GET", "POST"])
 def stats_claim(request):
     if request.method == "POST":
@@ -207,13 +248,17 @@ def stats_claim(request):
             | Q(author__pen_aliases__icontains=q)
             | Q(manuscripts__in=Manuscript.objects.filter(search(q)))
         ).distinct()
+    if state == "excluded":
+        if reason := request.GET.get("reason"):
+            pubs = pubs.filter(exclude_reason=reason)
+        pubs = pubs.filter(claim_status="excluded").order_by("-claimed_at", "-pk")
+        return show(request, "claim", page=page(request, pubs), state=state, batch=batch)
     filters = {
-        "pending": ("需处理", Q(claim_status="pending")),
+        "pending": ("待处理区", Q(claim_status="pending")),
         "review": ("待核对", Q(claim_status="pending", match_kind__in=["review", "blocked"])),
         "missing": ("未匹配", Q(claim_status="pending", match_kind__in=["", "missing"])),
         "auto": ("自动匹配", Q(claim_status="claimed", match_kind="auto")),
         "manual": ("人工确认", Q(claim_status="claimed") & ~Q(match_kind="auto")),
-        "excluded": ("非投稿", Q(claim_status="excluded")),
         "all": ("全部推文", Q()),
     }
     tabs = [(k, label, pubs.filter(condition).count()) for k, (label, condition) in filters.items()]

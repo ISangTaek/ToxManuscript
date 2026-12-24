@@ -1,8 +1,8 @@
 <div class="table-wrap"><table><thead><tr><th>采集日 / 发表日</th><th>正式推文 · 点击核对归属</th><th>作者</th><th>阅读</th><th>分享</th><th>关注</th><th>完读率</th>{% if section == 'report' %}<th>送达</th><th>送达完成率</th>{% endif %}</tr></thead><tbody>
 {% for r in listing %}{% with p=r.publication %}<tr>
 <td>{{ r.stat_day|date:"Y-m-d" }}<small>{{ p.published_at|date:"Y-m-d H:i" }}</small></td>
-<td><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.channel.name|default:"未归栏" }} · 第 {{ p.idx }} 条 · {{ p.mid }}</small></td>
-<td>{{ p.author.name|default:p.get_claim_status_display }}<small>{{ p.author.pen }}</small></td>
+<td><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.channel.name|default:"未归栏" }} · 第 {{ p.idx }} 条 · {{ p.mid }}</small>{% include "parts/stats_exclusion.html" %}</td>
+<td>{% if p.claim_status == 'excluded' %}已排除{% else %}{{ p.author.name|default:p.get_claim_status_display }}{% endif %}<small>{{ p.author.pen }}</small></td>
 <td>{{ r.read_count }}{% if r.read_count < 20 %}<small title="阅读人数不足 20，完读率易受少数读者影响">小样本</small>{% endif %}</td><td>{{ r.share_count }}</td><td>{{ r.follow_count }}</td><td>{{ r.completion_pct|floatformat:1 }}%</td>
 {% if section == 'report' %}<td>{{ r.deliver_count }}</td><td>{% if r.delivery_pct != None %}{{ r.delivery_pct|floatformat:1 }}%{% else %}—{% endif %}</td>{% endif %}</tr>{% endwith %}
 {% empty %}<tr><td colspan="9" class="empty">暂无符合条件的统计，请检查采集日和作者认领状态。</td></tr>{% endfor %}

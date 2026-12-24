@@ -470,3 +470,9 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .cal-legend span:nth-child(3){color:var(--red)}
 .upload-calendar p,.stat-gaps p {font-size:13px;overflow-wrap:anywhere}
 @media(max-width:520px){.date-switch label{font-size:12px}.file-check,.upload-box{padding:10px}}
+
+.stats-exclusion {display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:6px 0}
+.stats-exclusion select {font-size:12px;padding:4px 6px;min-height:30px;width:110px;max-width:100%}
+.stats-exclusion button[value=exclude] {color:#854a21;border-color:#dfc8ad;background:#fff9f0}
+.stats-exclusion button[value=exclude]:hover {background:#f9e9d5}
+@media(min-width:1000px){.match-list td:last-child:has(.stats-exclusion) {width:152px}}

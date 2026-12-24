@@ -8,7 +8,7 @@
   <div class="stat"><span>篇均完读率</span>{% if totals.count %}<strong>{{ totals.completion|floatformat:2 }}</strong><small>%</small>{% else %}<strong>—</strong>{% endif %}</div>
 </div>
 
-<details class="panel stat-gaps"><summary>数据核对 · 待认领 {{ pending }}　非投稿 {{ excluded }}　{% if not latest %}逾期缺失 {{ missing }}　{% endif %}待核对快照 {{ gaps|length }}</summary>
+<details class="panel stat-gaps"><summary>数据核对 · 待认领 {{ pending }}　已排除 {{ excluded }}　{% if not latest %}逾期缺失 {{ missing }}　{% endif %}待核对快照 {{ gaps|length }}</summary>
 <p><a href="{% url 'stats_claim' %}">进入稿件匹配 →</a></p>
 {% for p in gaps %}<p>{{ p.issue }} · {{ p.published_at|date:"Y-m-d" }} · <a href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a></p>{% endfor %}</details>
 <div class="workspace-grid">

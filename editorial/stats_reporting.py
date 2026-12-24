@@ -84,6 +84,8 @@ def report(params):
     by_day = defaultdict(list)
     authors = {}
     for p in pubs:
+        if p.claim_status == "excluded" and params.get("hide_excluded") == "1":
+            continue
         claimed = p.claim_status == "claimed" and p.author_id
         if claimed:
             authors.setdefault(p.author_id, dict(person=p.author, published=0, missing=0))
