@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django import forms
+from django.utils import timezone
 from django.contrib.auth import password_validation
 from django.db import transaction
 
@@ -9,19 +12,26 @@ from .workflow import round_end
 class StatsUploadForm(forms.Form):
     auto_match = forms.BooleanField(label="上传时自动匹配", required=False, initial=True)
     file = forms.FileField(label="数据统计表（.xls）")
+    day_basis = forms.ChoiceField(
+        label="日期填写方式", required=False, initial="download",
+        choices=[("download", "按实际下载日填写"), ("next", "按报表截止日填写，次日下载")],
+    )
     stat_day = forms.DateField(
-        label="实际下载日期", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
-        help_text="延迟上传请填写原文件的下载日。七日统计按北京时间计算。",
+        label="日期（北京时间）", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
     )
 
     collected_time = forms.TimeField(label="实际下载时间（可选）", required=False,
                                      widget=forms.TimeInput(attrs={"type": "time"}))
 
     def clean_stat_day(self):
-        from django.utils import timezone
         day = self.cleaned_data["stat_day"]
-        if not 2012 <= day.year or day > timezone.localdate():
-            raise forms.ValidationError("请检查采集日期，不能晚于今天。")
+        today = timezone.localdate()
+        if not 2012 <= day.year or day > today:
+            raise forms.ValidationError("请选择 2012 年至今天之间的日期。")
+        if self.cleaned_data.get("day_basis") == "next":
+            if day == today:
+                raise forms.ValidationError("报表截止日为今天时，次日尚未到。请选昨天或更早的截止日。")
+            return day + timedelta(days=1)
         return day
 
     def clean_file(self):

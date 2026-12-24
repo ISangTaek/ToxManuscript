@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 
 from django.core import signing
@@ -120,6 +120,10 @@ def plan(data):
             for key, value in attrs.items():
                 setattr(pub, key, value)
     decisions = matching.decide_many([w[0] for w in writes]) if data.get("auto_match") else {}
+    if late_count := data.get("late_count"):
+        summary["late_count"] = late_count
+    if data.get("report_end"):
+        summary["report_end"] = data["report_end"]
     if decisions:
         summary["matches"] = matching.summary(decisions)
     return summary, writes, sha256(repr([before, summary, decisions]).encode()).hexdigest(), decisions
@@ -132,8 +136,13 @@ def preview(actor, cleaned):
     digest = sha256(raw).hexdigest()
     if StatsImportBatch.objects.filter(day=day, digest=digest).exists():
         raise ValidationError("该文件在这一天已成功导入，无需重复操作。")
-    rows, errors = parse_xls(raw, day, clock)
+    late = []
+    rows, errors = parse_xls(raw, day, clock, late_rows=late)
     data = dict(
+        late_count=len(late),
+        report_end=(day - timedelta(days=1)).isoformat()
+        if cleaned.get("day_basis") == "next"
+        else None,
         auto_match=cleaned.get("auto_match", True),
         actor=actor.pk,
         day=day.isoformat(),

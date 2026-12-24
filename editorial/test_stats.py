@@ -100,6 +100,37 @@ class StatisticsTests(TestCase):
         self.assertEqual([p.idx for p in result.context["page"]], [1])
         self.assertEqual(ArticleStat.objects.count(), 2)
 
+    def test_next_day_download_and_delayed_upload(self):
+        cutoff = self.today - timedelta(days=3)
+        downloaded = cutoff + timedelta(days=1)
+        rows = [article(1, cutoff), article(2, downloaded - timedelta(days=7))]
+        rows[0][2] = f"{cutoff} 23:59"
+        data = upload(rows, cutoff)
+        data.update(day_basis="next", collected_time="00:01")
+        r = self.client.post("/stats/upload/", data)
+        self.assertEqual(r.context["day"], downloaded)
+        self.assertEqual(r.context["summary"]["valid"], 2)
+        self.assertEqual(r.context["summary"]["seven"], 1)
+        self.assertEqual(r.context["summary"]["errors"], [])
+        self.client.post("/stats/upload/", {"ticket": r.context["ticket"]})
+        batch = StatsImportBatch.objects.get()
+        self.assertEqual(batch.day, downloaded)
+        self.assertEqual(batch.summary["report_end"], cutoff.isoformat())
+        self.assertEqual(ArticleStat.objects.filter(stat_day=downloaded).count(), 2)
+        self.assertContains(self.client.post("/stats/upload/", upload(rows, downloaded)), "无需重复")
+
+    def test_date_mismatch_and_future_download(self):
+        data = upload([self.one], self.today)
+        data["day_basis"] = "next"
+        self.assertContains(self.client.post("/stats/upload/", data), "次日尚未到")
+        data = upload([self.one, article(2, self.today)], self.today)
+        data["collected_time"] = "06:00"
+        r = self.client.post("/stats/upload/", data)
+        self.assertContains(r, "继续导入将跳过")
+        self.assertContains(r, f"{self.today} 12:00")
+        self.assertEqual(r.context["summary"]["valid"], 1)
+        self.assertFalse(ArticleStat.objects.exists())
+
     def test_date_and_cutoff(self):
         self.assertContains(self.client.get("/stats/upload/"), f'value="{self.today.isoformat()}"')
         self.ingest([article(1, self.today)])

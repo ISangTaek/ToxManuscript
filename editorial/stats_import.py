@@ -79,7 +79,7 @@ def metric(key, cell):
     raise ValueError(HEADERS[key] + "缺失或超出范围")
 
 
-def parse_xls(raw, day, collected_time=None):
+def parse_xls(raw, day, collected_time=None, *, late_rows=None):
     if not raw.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
         raise ValidationError("请选择微信后台导出的 Excel 97–2003 原始 .xls 文件。")
     try:
@@ -96,6 +96,7 @@ def parse_xls(raw, day, collected_time=None):
             raise ValidationError("以下列缺失或重复，请核对表头：" + "、".join(invalid))
         cols = {k: header.index(v) for k, v in HEADERS.items()}
         rows, errors, seen = [], [], {}
+        late = [] if late_rows is None else late_rows
         for i in range(3, sheet.nrows):
             cells = {k: sheet.cell(i, c) for k, c in cols.items()}
             if not any(str(cell.value).strip() for cell in cells.values()):
@@ -111,7 +112,8 @@ def parse_xls(raw, day, collected_time=None):
                 if stamp.date() > day or (
                     stamp.date() == day and collected_time and stamp.time() > collected_time
                 ):
-                    raise ValueError("发表时间晚于采集时间，请核对原文件日期")
+                    late.append((i + 1, stamp))
+                    continue
                 parts = parse_url(url)
                 metrics = {k: metric(k, cells[k]) for k in METRICS}
                 row = dict(title=title, url=url, published_at=stamp.isoformat(), **parts, **metrics)
@@ -123,6 +125,18 @@ def parse_xls(raw, day, collected_time=None):
                 rows.append(row)
             except (ValueError, OverflowError, xlrd.XLDateError) as exc:
                 errors.append(f"第 {i + 1} 行 · {exc}")
+        if late:
+            lines = "、".join(str(i) for i, _ in late[:10])
+            latest = max(t for _, t in late)
+            chosen = day.isoformat() + (collected_time.strftime(" %H:%M") if collected_time else "")
+            errors.extend(
+                f"第 {i} 行 · 发表 {stamp:%Y-%m-%d %H:%M}，晚于下载时间 {chosen}" for i, stamp in late
+            )
+            if not rows:
+                raise ValidationError(
+                    f"没有有效数据。有 {len(late)} 行晚于填写的下载时间 {chosen}（行号 {lines}）。"
+                    f"最晚发表时间为 {latest:%Y-%m-%d %H:%M}。若为次日下载，请按报表截止日填写并选择次日下载。"
+                )
         if not rows:
             raise ValidationError(["没有有效数据。", *errors[:10]])
         if len({r["biz"] for r in rows}) != 1:

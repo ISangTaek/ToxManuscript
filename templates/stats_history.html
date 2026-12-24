@@ -1,7 +1,7 @@
 {% extends 'stats_layout.html' %}{% block stats %}
 <div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>导入记录</h2><a href="?">全部批次</a></div>
 {% for item in page %}<details class="stat-gaps"><summary>#{{ item.pk }}　采集 {{ item.day|date:"Y-m-d" }} {{ item.collected_time|time:"H:i" }} · {{ item.actor.label }} · 有效 {{ item.summary.valid }} 篇 · 七日 {{ item.summary.seven }} 篇</summary>
-<p>{{ item.filename }}　上传于 {{ item.imported_at|date:"Y-m-d H:i:s" }}</p>
+<p>{% if item.summary.report_end %}报表截止日 {{ item.summary.report_end }} · 次日下载　{% endif %}{{ item.filename }}　上传于 {{ item.imported_at|date:"Y-m-d H:i:s" }}</p>
 <p>共 {{ item.summary.total }} 行 · 新推文 {{ item.summary.new }} · 新快照 {{ item.summary.added }} · 修正 {{ item.summary.corrected }} · 无变化 {{ item.summary.unchanged }} · 异常 {{ item.summary.errors|length }}</p>
 {% if item.summary.matches %}<p>导入时自动匹配 {{ item.summary.matches.auto }} · 待核对 {{ item.summary.matches.review }} · 未匹配 {{ item.summary.matches.missing }} · 沿用 {{ item.summary.matches.keep }}</p>{% endif %}
 {% include 'parts/stats_changes.html' with summary=item.summary %}
