@@ -1,12 +1,12 @@
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from . import stats_matching as matching
 from .models import Author, Channel, Manuscript, Publication
 from .stats_service import Conflict, authorize
+from .word_titles import search
 from .workflow import audit, desk_lock
 
 PUBLISHED = Manuscript.State.PUBLISHED
@@ -16,16 +16,16 @@ def candidates(pub, query):
     if query:
         return (
             Manuscript.objects.select_related("author", "channel")
-            .filter(
-                Q(title__icontains=query)
-                | Q(author__name__icontains=query)
-                | Q(author__pen__icontains=query)
-            )
+            .filter(search(query))
+            .distinct()
+            .prefetch_related("versions__attachment")
             .order_by("-published_at", "-pk")[:50]
         )
     options = []
     for _, _, work, info in matching.Index().ranked(pub)[:12]:
-        work.hint = " · ".join([f"{info['similarity']}%", *info["evidence"], *info["conflicts"]])
+        work.hint = " · ".join(
+            [info["source"], f"{info['similarity']}%", *info["evidence"], *info["conflicts"]]
+        )
         options.append(work)
     return options
 
@@ -105,7 +105,7 @@ def claim(actor, pk, data):
         "author": pub.author_id,
         "channel": pub.channel_id,
         "works": sorted(ids),
-        "work": next(iter(ids)) if len(ids)==1 and status=="claimed" else None,
+        "work": next(iter(ids)) if len(ids) == 1 and status == "claimed" else None,
     }
     matching.record(
         pub,

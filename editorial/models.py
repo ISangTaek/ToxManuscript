@@ -247,12 +247,37 @@ class Manuscript(models.Model):
                 "pending": "amber", "review": "ink"}[self.state]
 
     @property
+    def title_version(self):
+        if self.state == self.State.PUBLISHED and self.published_version_id:
+            return self.published_version
+        return self.current
+
+    @property
+    def display_title(self):
+        version = self.title_version
+        if version and version.title_state in ("auto", "manual") and version.body_title:
+            return version.body_title
+        return self.title
+
+    @property
+    def formal_title(self):
+        return next((p.title for p in self.publications.all() if p.claim_status == "claimed"), "")
+
+    @property
     def current(self):
         versions = list(self.versions.all())
         return versions[0] if versions else None
 
 
 class Version(models.Model):
+    body_title = models.CharField("正文标题", max_length=400, blank=True)
+    byline = models.CharField("正文署名", max_length=200, blank=True)
+    title_note = models.CharField(max_length=300, blank=True)
+    title_revision = models.PositiveIntegerField(default=0)
+    title_state = models.CharField(max_length=10, default="new", choices=[
+        ("new", "未提取"), ("auto", "自动提取"), ("manual", "人工确认"),
+        ("review", "待核对"), ("failed", "提取失败"),
+    ])
     manuscript = models.ForeignKey(Manuscript, related_name="versions", on_delete=models.PROTECT)
     attachment = models.OneToOneField(Attachment, on_delete=models.PROTECT)
     number = models.PositiveSmallIntegerField()
@@ -375,6 +400,7 @@ class System(models.Model):
     mail_started_at = models.DateTimeField(null=True, blank=True)
     mail_last_attempt = models.DateTimeField(null=True, blank=True)
     mail_last_count = models.PositiveIntegerField(default=0)
+    auto_titles = models.BooleanField(default=True)
     mail_auto_inventory = models.BooleanField(default=True)
     mail_inventory_running = models.BooleanField(default=False)
     mail_inventory_count = models.PositiveIntegerField(default=0)

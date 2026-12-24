@@ -44,9 +44,28 @@ class Index:
         ):
             self.used[work].add(pub)
             self.linked.add(pub)
-        self.works = list(Manuscript.objects.select_related("author", "channel", "slot").order_by("pk"))
+        self.works = list(
+            Manuscript.objects.select_related(
+                "author", "channel", "slot", "published_version__attachment"
+            )
+            .prefetch_related("versions__attachment")
+            .order_by("pk")
+        )
         for w in self.works:
-            w.core, w.tags = self.parse(w.title)
+            v = w.title_version
+            w.word_version = v
+            w.sources = []
+            if v and v.body_title:
+                w.sources.append(("Word 正文标题", v.body_title, v))
+            w.sources.append(("登记标题", w.title, None))
+            if v:
+                w.sources.append(("附件名称", v.attachment.name, v))
+            for old in w.versions.all():
+                if v and old.pk != v.pk and old.body_title:
+                    w.sources.append(("历史版本标题", old.body_title, old))
+            w.sources = [
+                (source, text, version, *self.parse(text)) for source, text, version in w.sources
+            ]
             w.date = (
                 timezone.localdate(w.published_at)
                 if w.published_at
@@ -63,7 +82,7 @@ class Index:
                 pass
 
     def parse(self, title):
-        value = re.sub(r"\.docx?$", "", fold(title)).strip("【】[]() ")
+        value = re.sub(r"\.docx?$", "", fold(title).replace("丨", "|")).strip("【】[]() ")
         tags = defaultdict(set)
         while True:
             left = self.left.search(value)
@@ -82,15 +101,35 @@ class Index:
         results = []
         for w in self.works:
             link = bool(w.sn and w.sn == p.sn)
-            ratio = SequenceMatcher(None, core, w.core, autojunk=False) if core and w.core else None
-            sim = ratio.ratio() if ratio and ratio.quick_ratio() >= 0.58 else 0
-            contained = bool(min(len(core), len(w.core)) >= 8 and (core in w.core or w.core in core))
+            # Rank the best title per manuscript, not one candidate per revision.
+            scores = []
+            for source, text, version, other, other_tags in w.sources:
+                contained = min(len(core), len(other)) >= 8 and (core in other or other in core)
+                ratio = SequenceMatcher(None, core, other, autojunk=False)
+                sim = (
+                    ratio.ratio()
+                    if core and other and (contained or link or ratio.quick_ratio() >= 0.58)
+                    else 0
+                )
+                scores.append((sim, source, text, version, other, other_tags, contained))
+            sim, source, original, matched_version, other, other_tags, contained = max(
+                scores, key=lambda row: row[0]
+            )
             if not link and sim < 0.58 and not contained:
                 continue
-            if (link or contained) and ratio and not sim:
-                sim = ratio.ratio()
+            v = w.word_version
             evidence = []
             conflicts = []
+            if source == "历史版本标题":
+                conflicts.append("仅历史版本命中")
+            if v and v.title_state == "review":
+                conflicts.append(v.title_note or "正文标题待核对")
+            if v and v.byline:
+                signers = {pk for kind, pk in self.names.get(fold(v.byline), ()) if kind == "author"}
+                if signers == {w.author_id}:
+                    evidence.append("正文署名与档案一致")
+                else:
+                    conflicts.append("正文署名待核实")
             if link:
                 evidence.append("微信标识一致")
             if (w.sn and not link) or (w.biz and p.biz and w.biz != p.biz):
@@ -110,7 +149,7 @@ class Index:
                 target = getattr(w, key + "_id")
                 if tags[key] == {target}:
                     evidence.append(label + "一致")
-                if (tags[key] | w.tags[key]) - {target} or getattr(p, key + "_id") not in (
+                if (tags[key] | other_tags[key]) - {target} or getattr(p, key + "_id") not in (
                     None,
                     target,
                 ):
@@ -122,7 +161,7 @@ class Index:
                 and sim < 1
                 and (
                     re.findall(r"不|无|未|增加|降低|下降|升高|抑制|促进|上调|下调", core)
-                    != re.findall(r"不|无|未|增加|降低|下降|升高|抑制|促进|上调|下调", w.core)
+                    != re.findall(r"不|无|未|增加|降低|下降|升高|抑制|促进|上调|下调", other)
                 )
             ):
                 conflicts.append("关键表述不同")
@@ -133,7 +172,7 @@ class Index:
             if (
                 sim < 1
                 and not link
-                and re.findall(r"[a-z0-9.+%-]+", core) != re.findall(r"[a-z0-9.+%-]+", w.core)
+                and re.findall(r"[a-z0-9.+%-]+", core) != re.findall(r"[a-z0-9.+%-]+", other)
             ):
                 conflicts.append("数字或专业术语不同")
             info = dict(
@@ -142,8 +181,13 @@ class Index:
                 channel=w.channel_id,
                 title=p.title,
                 core=core,
-                original=w.title,
-                original_core=w.core,
+                original=original,
+                registered=w.title,
+                source=source,
+                version=matched_version.number if matched_version else None,
+                title_revision=v.title_revision if v else None,
+                byline=v.byline if v else "",
+                original_core=other,
                 author_name=w.author.name,
                 channel_name=w.channel.name,
                 date=str(w.date or ""),
@@ -185,7 +229,9 @@ class Index:
             else "A"
             if sim == 1
             else "B"
-            if sim >= 0.95 and info["evidence"] and len(info["core"]) >= 12
+            if sim >= 0.95
+            and any(e != "正文署名与档案一致" for e in info["evidence"])
+            and len(info["core"]) >= 12
             else "C"
         )
         info.update(level=level, kind="auto" if not issues and level != "C" else "review")
@@ -196,6 +242,12 @@ def decide_many(pubs):
     index = Index()
     decisions = {p.sn: index.decide(p) for p in pubs}
     counts = Counter(i["work"] for i in decisions.values() if i["kind"] == "auto")
+    # A partial re-upload must not resolve a duplicate that is absent from this batch.
+    if counts:
+        for other in Publication.objects.filter(claim_status="pending").exclude(sn__in=list(decisions)):
+            candidate = index.decide(other)
+            if candidate["kind"] == "auto":
+                counts[candidate["work"]] += 1
     for info in decisions.values():
         if info["kind"] == "auto" and counts[info["work"]] > 1:
             info["kind"] = "review"
@@ -223,7 +275,7 @@ def apply(p, info, actor):
         work = Manuscript.objects.select_for_update().get(pk=info["work"])
         if (
             work.state != "published"
-            or work.title != info["original"]
+            or work.title != info["registered"]
             or work.author_id != info["author"]
             or work.channel_id != info["channel"]
             or work.publications.exists()

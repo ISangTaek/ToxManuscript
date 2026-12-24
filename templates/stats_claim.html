@@ -19,11 +19,11 @@
 <tbody>{% for p in page %}{% with i=p.match_info w=p.recommended %}
 <tr>
 <td data-label="微信推文"><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.published_at|date:"Y-m-d H:i" }} · 第 {{ p.idx }} 条</small></td>
-<td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ w.title }}</a>
+<td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ i.original|default:w.display_title }}</a>
 <small>{{ w.author.name }} · {{ w.author.pen }} · {{ w.channel.name }} · {{ w.get_state_display }} {{ w.published_at|date:"Y-m-d" }}</small>
 {% else %}{{ p.author.name|default:"—" }} {{ p.channel.name }}<small>{{ p.exclude_reason }}</small>{% endif %}</td>
 <td data-label="匹配依据">{% if p.match_kind == 'auto' %}自动匹配{% elif p.claim_status == 'claimed' %}人工确认{% elif p.claim_status == 'excluded' %}非投稿{% elif p.match_kind == 'blocked' %}已撤销 · 人工保护{% elif w %}待核对{% else %}未匹配{% endif %}
-{% if i.level %} · {{ i.level }} 级<small>标题相似度 {{ i.similarity }}% · {{ i.evidence|join:"、" }}</small>{% endif %}
+{% if i.level %} · {% if i.source %}{{ i.source }}{% if i.version %} · 第 {{ i.version }} 版{% endif %} · {% endif %}{{ i.level }} 级<small>标题相似度 {{ i.similarity }}% · {{ i.evidence|join:"、" }}</small>{% endif %}
 {% if i.conflicts %}<small class="accent">{{ i.conflicts|join:"、" }}</small>{% endif %}
 <small>{{ i.reason }} {% if p.claimed_at %}{{ p.claimed_by.label|default:"系统" }}{% endif %} {{ p.claimed_at|date:"m-d H:i" }}</small></td>
 <td data-label="操作">{% if p.token %}<button class="button small" name="single" value="{{ p.token }}">确认匹配</button><label class="check"><input type="checkbox" name="selected" value="{{ p.token }}">批量勾选</label>{% endif %}

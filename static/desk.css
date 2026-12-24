@@ -440,3 +440,9 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
   .match-list tr td:nth-child(n) {display:block; width:100%; padding:10px 16px}
   .match-list td[data-label]::before {content:attr(data-label); display:block; color:var(--muted); font-size:12px; margin-bottom:3px}
 }
+
+.word-heading {border-left:2px solid var(--line);margin:8px 0 18px;padding:6px 14px;overflow-wrap:anywhere}
+.word-heading summary {cursor:pointer;color:var(--blue);font-weight:600}
+.word-heading p {margin:7px 0}
+.word-heading details {margin-top:10px;font-size:13px}
+.word-heading textarea {width:100%}

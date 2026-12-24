@@ -10,15 +10,15 @@
 <section class="panel" id="today"><div class="panel-head"><div><h2>今日发布</h2><span>按栏目查看排版进度</span></div><time>{{ today|date:"m.d" }}</time></div>
 {% for slot in slots %}{% with work=slot.manuscript %}<article class="dispatch">
 <div class="dispatch-info"><div class="article-meta"><span class="tag {{ slot.channel.tone }}">{{ slot.channel.name }}{% if slot.temporary %} · 临时{% endif %}</span>{% if work %}{% include "parts/status.html" %}{% else %}<span class="pill red">{% if slot.vacancy == "held" %}本期空缺{% else %}缺稿{% endif %}</span>{% endif %}</div>
-{% if work %}<a class="story" href="{% url 'manuscript' work.pk %}">{{ work.title }}</a><div class="muted compact">作者 {{ work.author.name }} <span class="inline-divider">/</span> 编辑 {{ work.editor.label|default:"未认领" }}</div>
+{% if work %}<a class="story" href="{% url 'manuscript' work.pk %}">{{ work.display_title }}</a><div class="muted compact">作者 {{ work.author.name }} <span class="inline-divider">/</span> 编辑 {{ work.editor.label|default:"未认领" }}</div>
 {% include "parts/daily_actions.html" with can_download=slot.allow_claim %}{% else %}<div class="story">此发布位等待补稿</div><div class="muted compact">{% if slot.vacancy == "held" %}<a href="{% url 'calendar' %}">前往日历补位或停发 →</a>{% else %}收到有效稿件后会自动补位{% endif %}</div>{% endif %}</div>
 </article>{% endwith %}
 {% empty %}<p class="empty">今天没有发布任务。</p>{% endfor %}
 {% if overdue %}<details class="card-body"><summary>往期补确认 · {{ overdue|length }} 篇</summary>
-{% for work in overdue %}<a class="compact-work" href="{% url 'manuscript' work.pk %}">{{ work.slot.day|date:"Y-m-d" }} · {{ work.title }}</a>{% endfor %}</details>{% endif %}</section>
+{% for work in overdue %}<a class="compact-work" href="{% url 'manuscript' work.pk %}">{{ work.slot.day|date:"Y-m-d" }} · {{ work.display_title }}</a>{% endfor %}</details>{% endif %}</section>
 <aside class="stack">
 <section class="panel task-panel" id="mine"><div class="panel-head"><h2>我的排版</h2><a href="{% url 'manuscripts' %}?mine=1">查看我的全部 →</a></div>
-{% for work in my_works %}<a class="compact-work" href="{% url 'manuscript' work.pk %}"><span><strong>{{ work.title }}</strong><small>{{ work.channel.name }}{% if work.slot %} · {{ work.slot.day|date:"n/j" }}{% endif %}</small></span>{% include "parts/status.html" %}</a>{% empty %}<p class="empty">暂无已认领稿件。</p>{% endfor %}</section>
+{% for work in my_works %}<a class="compact-work" href="{% url 'manuscript' work.pk %}"><span><strong>{{ work.display_title }}</strong><small>{{ work.channel.name }}{% if work.slot %} · {{ work.slot.day|date:"n/j" }}{% endif %}</small></span>{% include "parts/status.html" %}</a>{% empty %}<p class="empty">暂无已认领稿件。</p>{% endfor %}</section>
 <section class="panel mail-callout"><div class="panel-head"><h2>投稿邮箱</h2><span class="dot" aria-hidden="true"></span></div><p>{% if config.last_sync %}最近收件 {{ config.last_sync|date:"m-d H:i" }}{% else %}尚未同步{% endif %}</p>
 {% if config.last_error %}<p class="accent">同步异常，请联系管理员。</p>{% endif %}<a href="{% url 'inbox' %}">处理待分拣邮件 <span aria-hidden="true">→</span></a></section>
 </aside></div>

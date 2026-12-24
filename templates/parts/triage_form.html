@@ -16,7 +16,7 @@
   <label>稿件标题<input name="title" maxlength="250" value="{{ draft.title|truncatechars:240 }}"></label>
   <label>关联待大修原稿<select name="revision">
     <option value="">新稿</option>
-    {% for work in revisions %}<option value="{{ work.pk }}" data-author="{{ work.author_id }}" data-channel="{{ work.channel_id }}">{{ work.author.name }} · {{ work.title }}</option>{% endfor %}
+    {% for work in revisions %}<option value="{{ work.pk }}" data-author="{{ work.author_id }}" data-channel="{{ work.channel_id }}">{{ work.author.name }} · {{ work.display_title }}</option>{% endfor %}
   </select></label>
   <div><button class="button primary" type="submit" name="action" value="file">登记稿件</button></div>
 </form>

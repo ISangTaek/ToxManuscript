@@ -15,6 +15,7 @@ from .forms import StatsUploadForm
 from .models import Author, Channel, Manuscript, Publication, StatsImportBatch
 from .publishing import date_value
 from .views import access, screen
+from .word_titles import search
 from .workflow import audit
 
 
@@ -132,8 +133,12 @@ def stats_claim(request):
         pubs = pubs.filter(stats__stat_day=day)
     if q := request.GET.get("q", "").strip():
         pubs = pubs.filter(
-            Q(title__icontains=q) | Q(author__name__icontains=q) | Q(author__pen__icontains=q)
-        )
+            Q(title__icontains=q)
+            | Q(author__name__icontains=q)
+            | Q(author__pen__icontains=q)
+            | Q(author__pen_aliases__icontains=q)
+            | Q(manuscripts__in=Manuscript.objects.filter(search(q)))
+        ).distinct()
     filters = {
         "pending": ("需处理", Q(claim_status="pending")),
         "review": ("待核对", Q(claim_status="pending", match_kind__in=["review", "blocked"])),
@@ -149,8 +154,10 @@ def stats_claim(request):
     elif state == "claimed":
         pubs = pubs.filter(claim_status="claimed")
     listing = page(request, pubs)
-    works = Manuscript.objects.select_related("author", "channel").in_bulk(
-        [p.match_info["work"] for p in listing if p.match_info.get("work")]
+    works = (
+        Manuscript.objects.select_related("author", "channel", "published_version")
+        .prefetch_related("versions")
+        .in_bulk([p.match_info["work"] for p in listing if p.match_info.get("work")])
     )
     for p in listing:
         p.recommended = works.get(p.match_info.get("work"))

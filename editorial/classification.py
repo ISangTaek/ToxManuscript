@@ -11,10 +11,10 @@ from django.db.models import Q
 
 from .cloud_attachments import validate_attachment
 from .models import Author, Channel, Incoming, Manuscript, Slot, Version
+from .word_titles import author_line
 from .workflow import audit, desk_lock, file_manuscript, match_assignment, refresh_channel
 
 REVISION_MARKER = re.compile(r"返修|修改稿|修订|重投|^\s*(?:回复：)?re\s*[:：]|(?<![a-z0-9])v\d+(?![a-z0-9])", re.I)
-BYLINE = re.compile(r"^(?:作者署名|作者|撰稿人|撰稿|供稿)\s*[:：]\s*(.{1,40})$")
 REMAINDER_DISMISSED = "剩余内容已标记为非稿件"
 
 
@@ -49,17 +49,15 @@ def word_labels(attachment):
     paragraphs = []
     bylines = []
     for paragraph in document.findall(".//{*}p"):
+        if paragraph.find(".//{*}txbxContent") is not None:
+            continue
         text = "".join(node.text or "" for node in paragraph.findall(".//{*}t")).strip()
         if not text:
             continue
         if len(paragraphs) < 8:
             paragraphs.append(text)
-        byline = re.split(r"\s*[|｜]\s*(?:编辑|校对)\s*[:：]", text, maxsplit=1)[0].strip()
-        match = BYLINE.fullmatch(byline)
-        if match:
-            name = match[1].strip()
-            if normalized(name) not in {"x", "xx", "xxx", "xxxx", "待填", "待补", "姓名", "笔名"}:
-                bylines.append(name)
+        name=author_line(text)
+        if name:bylines.append(name)
     return paragraphs, list(dict.fromkeys(bylines))
 
 
@@ -88,6 +86,9 @@ class SubmissionMatcher:
     def resolve_author(self, incoming, stem, bylines):
         signed = {author for author, names in self.author_names.items()
                   if any(normalized(name) in names for name in bylines)}
+        if len(set(map(normalized,bylines)))>1 and (len(signed)!=1 or
+                any(normalized(n) not in self.author_names[next(iter(signed))] for n in bylines)):
+            return None, "Word 存在多位或未识别署名，请核对"
         if len(signed) == 1:
             return signed.pop(), ""
         if signed:
@@ -161,6 +162,9 @@ class SubmissionMatcher:
                 continue
             headings, bylines = word_labels(attachment)
             author, author_error = self.resolve_author(incoming, stem, bylines)
+            sender=self.authors_by_email.get(incoming.sender.strip().lower())
+            if bylines and sender and author and author!=sender and len(words)==1:
+                author_error="正文署名与发件邮箱不一致，请核对代投"
             channel, title, channel_error = self.resolve_channel(incoming, stem, headings, len(words))
             reasons = [reason for reason in (author_error, channel_error) if reason]
             if duplicate_mail:

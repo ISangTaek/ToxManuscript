@@ -24,7 +24,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 from django.views.decorators.debug import sensitive_post_parameters
 
-from . import forms, reporting, scheduling
+from . import forms, reporting, scheduling, word_titles
 from .publishing import can_claim_download, date_value, transition
 from .classification import word_labels, REMAINDER_DISMISSED, SubmissionMatcher, inventory_pending
 from .word_preview import PACKAGE_ERRORS, preview_body, preview_image
@@ -114,12 +114,12 @@ def my_account(request):
 
 
 def works():
-    return Manuscript.objects.select_related("author", "channel", "editor", "slot")
+    return Manuscript.objects.select_related("author", "channel", "editor", "slot","published_version__attachment").prefetch_related("versions__attachment")
 
 
 def slot_items():
     return Slot.objects.select_related("channel", "manuscript__author", "manuscript__editor",
-                                      "manuscript__channel")
+                                      "manuscript__channel", "manuscript__published_version").prefetch_related("manuscript__versions")
 
 
 def disk_capacity():
@@ -539,6 +539,34 @@ def manuscript_image(request, pk, relation):
 
 
 @access()
+@require_POST
+def title_tools(request):
+    if request.POST.get("action")=="settings":
+        with transaction.atomic():
+            config=desk_lock()
+            config.auto_titles=request.POST.get("enabled")=="1"
+            config.save(update_fields=["auto_titles"])
+            audit(request.user,"收件时自动提取正文标题","开启" if config.auto_titles else "关闭")
+        messages.success(request,"已更新收件时的标题提取设置。")
+    elif request.POST.get("action")=="extract":
+        counts=word_titles.backfill(request.user)
+        messages.success(request,f"提取 {sum(counts.values())} 个版本 · 成功 {counts['auto']} · 待核对 {counts['review']} · 失败 {counts['failed']}。已保护人工标题。")
+    return redirect("manuscripts")
+
+
+@access()
+@require_POST
+def title_edit(request,pk):
+    version=get_object_or_404(Version,pk=pk)
+    try:
+        updated=word_titles.edit(pk,request.user,request.POST)
+        messages.success(request,"正文标题 · "+updated.get_title_state_display())
+    except ValidationError as exc:
+        messages.error(request,exc.messages[0])
+    return redirect("manuscript",pk=version.manuscript_id)
+
+
+@access()
 def manuscripts(request):
     query = request.GET.get("q", "").strip()[:100]
     state = request.GET.get("state", "")
@@ -553,7 +581,7 @@ def manuscripts(request):
         items = items.filter(editor=request.user)
     drafts = None
     cloud_pending = []
-    if not request.GET.get("mine") and state in ("", "unfiled") and not category and not request.GET.get("date"):
+    if not request.GET.get("titles") and not request.GET.get("mine") and state in ("", "unfiled") and not category and not request.GET.get("date"):
         pending_word = Attachment.objects.filter(
             Q(name__iendswith=".docx") | Q(name__iendswith=".doc"),
             incoming__state=Incoming.State.PENDING, version__isnull=True,
@@ -569,7 +597,9 @@ def manuscripts(request):
                 Q(attachments__name__iendswith=".docx") | Q(attachments__name__iendswith=".doc")
             ).order_by("-received")
     if query:
-        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query))
+        items = items.filter(word_titles.search(query)).distinct()
+    if request.GET.get("titles"):
+        items = word_titles.needs_review(items)
     if state:
         items = items.filter(state=state)
     if category.isdigit():
@@ -605,9 +635,11 @@ def manuscript_inventory(request):
 def published_manuscripts(request):
     query = request.GET.get("q", "").strip()[:100]
     category = request.GET.get("channel", "")
-    items = works().filter(state=Manuscript.State.PUBLISHED).select_related("published_version")
+    items = works().filter(state=Manuscript.State.PUBLISHED).prefetch_related("publications")
     if query:
-        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query))
+        items = items.filter(word_titles.search(query)).distinct()
+    if request.GET.get("titles"):
+        items = word_titles.needs_review(items)
     if category.isdigit():
         items = items.filter(channel_id=int(category))
     if day := date_value(request.GET.get("date")):
@@ -792,7 +824,7 @@ def manuscript(request, pk):
     if work.held:
         active = "withdrawals"
     version = displayed_version(work)
-    return screen(request, "manuscript.html", work.title, active, work=work,
+    return screen(request, "manuscript.html", work.display_title, active, work=work, title_version=version,
         word_body=preview_body(version.attachment, work.pk) if version else "",
         published_attachment=version.attachment if version and version.attachment.is_word
                              and work.state == Manuscript.State.PUBLISHED else None,
@@ -812,8 +844,7 @@ def withdrawals(request):
     state = request.GET.get("state", "")
     channel = request.GET.get("channel", "")
     if query:
-        items = items.filter(Q(title__icontains=query) | Q(author__name__icontains=query)
-                             | Q(author__pen__icontains=query))
+        items = items.filter(word_titles.search(query)).distinct()
     if state in scheduling.HELD:
         items = items.filter(state=state)
     if channel.isdigit():

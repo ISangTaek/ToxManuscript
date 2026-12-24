@@ -177,7 +177,7 @@ def describe_plan(slots, plan):
     before = {slot.manuscript_id: slot.day for slot in slots if slot.manuscript_id}
     after = {wid: slot.day for slot in slots if (wid := plan[slot.pk][0])}
     works = Manuscript.objects.filter(pk__in=set(before) | set(after)).select_related("editor")
-    return [{"id": work.pk, "title": work.title, "editor": work.editor.label if work.editor else "未认领",
+    return [{"id": work.pk, "title": work.display_title, "editor": work.editor.label if work.editor else "未认领",
              "before": before.get(work.pk), "after": after.get(work.pk)}
             for work in works if before.get(work.pk) != after.get(work.pk)]
 
@@ -205,7 +205,10 @@ def file_manuscript(incoming, attachment, author, channel, title, actor, system,
             assignment=None if incoming.historical else match_assignment(author, channel, incoming.received),
             state=Manuscript.State.REVIEW if incoming.historical or review else Manuscript.State.PENDING)
         number = 1
-    Version.objects.create(manuscript=work, attachment=attachment, number=number)
+    version = Version.objects.create(manuscript=work, attachment=attachment, number=number)
+    if system.auto_titles:
+        from .word_titles import Directory, populate
+        populate(version, Directory())
     audit(actor, "登记返修" if revision else "登记投稿", f"{incoming.subject} · 第 {number} 版", work)
     if work.state == Manuscript.State.PENDING:
         refresh_channel(channel, system)
