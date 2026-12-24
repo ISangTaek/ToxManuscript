@@ -209,6 +209,32 @@ class StatisticsTests(TestCase):
         self.assertFalse(Publication.objects.exists())
         self.assertFalse(StatsImportBatch.objects.exists())
 
+    def test_editor_import_and_claim(self):
+        editor = Account.objects.create_user("editor-upload", role="editor")
+        self.client.force_login(editor)
+        self.assertContains(self.client.get("/"), "/stats/upload/")
+        self.assertNotContains(self.client.get("/stats/history/"), "保存提醒")
+        self.assertEqual(self.client.post("/stats/history/", {"hour": 1}).status_code, 403)
+        self.ingest([self.one], self.today - timedelta(days=1))
+        self.ingest([article(1, self.origin, 85)])
+        self.ingest([article(1, self.origin, 90)])
+        pub = Publication.objects.get()
+        self.assertEqual(pub.stats.count(), 2)
+        self.assertEqual(pub.stats.get(stat_day=self.today).read_count, 90)
+        self.assertEqual(StatsImportBatch.objects.filter(actor=editor).count(), 3)
+        self.assertEqual(
+            self.client.post(
+                f"/stats/claim/{pub.pk}/", dict(status="claimed", author=self.a.pk, revision=0)
+            ).status_code,
+            302,
+        )
+        pub.refresh_from_db()
+        self.assertEqual(pub.claimed_by, editor)
+        editor.is_active = False
+        editor.save()
+        with self.assertRaises(PermissionDenied):
+            stats_service.authorize(editor)
+
     def test_roles(self):
         self.ingest([self.one])
         for role in ("owner", "admin", "editor", "chief"):
@@ -224,7 +250,10 @@ class StatisticsTests(TestCase):
                 f"claim/{Publication.objects.get().pk}/",
             ):
                 self.assertEqual(
-                    self.client.get("/stats/" + url).status_code, 403 if role == "editor" else 200
+                    self.client.get("/stats/" + url).status_code,
+                    (302 if not url else 403 if url.startswith(("authors/", "report/")) else 200)
+                    if role == "editor"
+                    else 200,
                 )
 
 

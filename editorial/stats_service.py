@@ -21,7 +21,7 @@ class Conflict(ValidationError):
 
 def authorize(actor):
     current = Account.objects.get(pk=actor.pk)
-    if not current.is_active or not current.can_manage:
+    if not current.can_upload_stats:
         raise PermissionDenied
 
 

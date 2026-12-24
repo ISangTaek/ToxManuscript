@@ -64,7 +64,8 @@ def access(level=None):
         @login_required
         @wraps(view)
         def checked(request, *args, **kwargs):
-            if ((level == "chief" and not request.user.can_manage)
+            if ((level == "stats" and not request.user.can_upload_stats)
+                    or (level == "chief" and not request.user.can_manage)
                     or (level == "admin" and not request.user.is_admin)):
                 raise PermissionDenied
             return view(request, *args, **kwargs)
@@ -73,7 +74,7 @@ def access(level=None):
 
 
 def screen(request, template, title, active, **values):
-    if request.user.can_manage:
+    if request.user.can_upload_stats:
         config = System.current()
         today = timezone.localdate()
         last = StatsImportBatch.objects.filter(day=today).select_related("actor").first()

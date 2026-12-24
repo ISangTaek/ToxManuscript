@@ -2,7 +2,7 @@ import calendar
 from datetime import timedelta
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect
@@ -26,8 +26,10 @@ def show(request, section, **values):
     return screen(request, f"stats_{section}.html", "推文数据统计", "stats", section=section, **values)
 
 
-@access("chief")
+@access("stats")
 def stats_dashboard(request):
+    if not request.user.can_manage:
+        return redirect("stats_upload")
     data = stats_reporting.report(request.GET)
     recent = StatsImportBatch.objects.select_related("actor").first()
     data["authors"] = [a for a in data["authors"] if a["count"]]
@@ -57,7 +59,7 @@ def stats_authors(request):
     return results(request, True)
 
 
-@access("chief")
+@access("stats")
 @require_http_methods(["GET", "POST"])
 def stats_upload(request):
     form = StatsUploadForm(initial={"stat_day": timezone.localdate()})
@@ -87,7 +89,7 @@ def stats_upload(request):
     return show(request, "upload", form=form)
 
 
-@access("chief")
+@access("stats")
 def stats_claim(request):
     state = request.GET.get("state", "pending")
     pubs = Publication.objects.select_related("author", "channel", "claimed_by")
@@ -117,7 +119,7 @@ def stats_claim(request):
     )
 
 
-@access("chief")
+@access("stats")
 @require_http_methods(["GET", "POST"])
 def detail(request, pk):
     pub = get_object_or_404(Publication, pk=pk)
@@ -154,12 +156,14 @@ def detail(request, pk):
     return response
 
 
-@access("chief")
+@access("stats")
 @require_http_methods(["GET", "POST"])
 def history(request):
     config = stats_reporting.activation()
     today = timezone.localdate()
     if request.method == "POST":
+        if not request.user.can_manage:
+            raise PermissionDenied
         hour = request.POST.get("hour", "")
         if hour.isdecimal() and len(hour) <= 2 and int(hour) < 24:
             config.stats_hour = int(hour)

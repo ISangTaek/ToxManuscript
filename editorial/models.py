@@ -40,6 +40,10 @@ class Account(AbstractUser):
         return self.get_full_name() or self.username
 
     @property
+    def can_upload_stats(self):
+        return self.is_active and self.role in self.Role.values
+
+    @property
     def can_manage(self):
         return self.role == self.Role.CHIEF or self.is_admin
 
