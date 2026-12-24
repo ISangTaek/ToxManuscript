@@ -20,7 +20,7 @@
 <a class="{% if active == 'progress' %}selected{% endif %}" href="{% url 'progress' %}"><i>◷</i>交稿与催稿</a>
 <div class="nav-label">内容管理</div>
 <a class="{% if active == 'matrix' %}selected{% endif %}" href="{% url 'matrix' %}"><i>▥</i>作者交稿矩阵</a>
-{% if user.can_manage %}<a class="{% if active == 'stats' %}selected{% endif %}" href="{% url 'stats' %}"><i>▤</i>推文数据统计</a>{% endif %}
+{% if user.can_manage %}<a class="{% if active == 'stats' %}selected{% endif %}" href="{% url 'stats' %}"><i>▤</i>推文数据统计{% if stats_due %}<span class="accent" title="今天尚未上传"> ●</span>{% endif %}{% if stats_pending %}<span class="nav-count">{{ stats_pending }}</span>{% endif %}</a>{% endif %}
 {% if user.can_manage %}<a class="{% if active == 'workload' %}selected{% endif %}" href="{% url 'workload' %}"><i>◷</i>编辑工作量</a>{% endif %}
 <a class="{% if active == 'campaigns'  %}selected{% endif %}" href="{% url 'campaigns' %}"><i>◎</i>征稿周期</a>
 <a class="{% if active == 'channels' %}selected{% endif %}" href="{% url 'settings_list' 'channels' %}"><i>≡</i>栏目与发布规则</a>

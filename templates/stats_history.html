@@ -1,0 +1,14 @@
+{% extends 'stats_layout.html' %}{% block stats %}
+<div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>导入记录</h2><a href="?">全部批次</a></div>
+{% for item in page %}<details class="stat-gaps"><summary>#{{ item.pk }}　采集 {{ item.day|date:"Y-m-d" }} {{ item.collected_time|time:"H:i" }} · {{ item.actor.label }} · 有效 {{ item.summary.valid }} 篇 · 七日 {{ item.summary.seven }} 篇</summary>
+<p>{{ item.filename }}　上传于 {{ item.imported_at|date:"Y-m-d H:i:s" }}</p>
+<p>共 {{ item.summary.total }} 行 · 新推文 {{ item.summary.new }} · 新快照 {{ item.summary.added }} · 修正 {{ item.summary.corrected }} · 无变化 {{ item.summary.unchanged }} · 异常 {{ item.summary.errors|length }}</p>
+{% include 'parts/stats_changes.html' with summary=item.summary %}
+<a href="{% url 'stats_claim' %}?day={{ item.day|date:'Y-m-d' }}&amp;state=all">查看该采集日的推文 →</a></details>
+{% empty %}<p class="empty">该范围暂无导入记录。</p>{% endfor %}{% include 'parts/pager.html' %}</section>
+<section class="panel"><div class="panel-head"><a href="?month={{ prev|date:'Y-m-d' }}">←</a><h2>{{ month|date:"Y 年 m 月" }}</h2><a href="?month={{ next|date:'Y-m-d' }}">→</a></div>
+<div class="card-body"><div class="stat-month">{% for n in '一二三四五六日' %}<strong>{{ n }}</strong>{% endfor %}
+{% for week in weeks %}{% for day,kind in week %}{% if kind == 'blank' %}<span></span>{% else %}<a class="{{ kind }}" href="?month={{ month|date:'Y-m-d' }}&amp;day={{ day|date:'Y-m-d' }}">{{ day.day }}{% if kind == 'done' %}✓{% elif kind == 'warn' %}!{% elif kind == 'today' %}○{% elif kind == 'late' %}×{% endif %}</a>{% endif %}{% endfor %}{% endfor %}</div>
+<p class="muted">✓ 已上传　! 待核对　× 漏传　○ 今日待传</p>
+<form class="fields" method="post">{% csrf_token %}<label class="check"><input type="checkbox" name="enabled" {% if config.stats_reminder %}checked{% endif %}>未上传时在侧栏提醒</label>
+<label>每天开始提醒的小时（北京时间）<input type="number" min="0" max="23" name="hour" value="{{ config.stats_hour }}" required></label><button class="button small">保存提醒</button></form></div></section></div>{% endblock %}

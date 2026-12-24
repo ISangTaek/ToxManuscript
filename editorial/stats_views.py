@@ -104,11 +104,16 @@ def detail(request, pk):
             conflict = isinstance(exc, stats_service.Conflict)
             messages.error(request, exc.messages[0] if isinstance(exc, ValidationError) else "所选记录无效。")
             pub.refresh_from_db()
+    snapshots = page(request,pub.stats.select_related("batch"))
+    for row in snapshots:
+        row.completion_pct = row.read_completion*100
     response = show(request,"detail", pub=pub,
+        submitted={k: request.POST.get(k) for k in ("work","author","channel","status")},
+        due=timezone.localdate(pub.published_at)+timedelta(days=7) if pub.published_at else None,
         people=Author.objects.filter(Q(active=True)|Q(pk=pub.author_id)).order_by("name", "pk"),
         channels=Channel.objects.all(), linked=pub.manuscripts.select_related("author"),
         candidates=stats_claims.candidates(pub, request.GET.get("q","").strip()),
-        snapshots=page(request,pub.stats.select_related("batch")), conflict=conflict)
+        snapshots=snapshots, conflict=conflict)
     if conflict:
         response.status_code = 409
     return response

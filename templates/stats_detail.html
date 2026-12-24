@@ -1,0 +1,35 @@
+{% extends 'stats_layout.html' %}{% block stats %}
+<div class="stack"><section class="panel card-body"><h2>{{ pub.title }}</h2>
+<p>{{ pub.published_at|date:"Y-m-d H:i" }} · 第 {{ pub.idx }} 条 · {{ pub.channel.name|default:"未归栏" }} · {{ pub.get_claim_status_display }}　{{ pub.author.name }} {{ pub.author.pen }}　{% if pub.biz %}<a href="{{ pub.url }}" target="_blank" rel="noreferrer">微信原文 ↗</a>{% endif %}</p>
+{% for work in linked %}<a class="block" href="{% url 'manuscript' work.pk %}" target="_blank">已关联 · {{ work.title }} · {{ work.author.name }}</a>{% endfor %}
+{% if pub.claimed_by %}<small>最近操作 · {{ pub.claimed_by.label }} {{ pub.claimed_at|date:"Y-m-d H:i:s" }}　{{ pub.exclude_reason }}</small>{% endif %}</section>
+<div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>核对原稿与作者</h2></div>
+<form method="get" class="card-body toolbar"><input type="search" name="q" placeholder="全部已发表稿件 · 标题或作者" value="{{ request.GET.q }}"><button class="button small">搜索</button><a href="{{ request.path }}">推荐原稿</a></form>
+<form method="post" class="card-body fields">{% csrf_token %}<input type="hidden" name="revision" value="{{ pub.revision }}">
+{% if conflict %}<p class="notice error">当前归属见上方，保留了你的选择。请再次核对后提交。</p>{% endif %}
+<label>认领状态<select name="status" id="claim-state"><option value="claimed">认领投稿</option><option value="excluded" {% if pub.claim_status == 'excluded' %}selected{% endif %}>非投稿</option><option value="pending">退回待认领</option></select></label>
+<label>选择原稿 · 自动带出作者和栏目<select id="claim-work" name="work"><option value="">保留原关联或直接选作者</option>{% for w in candidates %}<option data-author="{{ w.author_id }}" data-channel="{{ w.channel_id }}" value="{{ w.pk }}">{{ w.title }} · {{ w.author.name }} · {{ w.published_at|date:"m-d" }} {{ w.hint }}</option>{% endfor %}</select></label>
+{% for w in candidates %}<small><a href="{% url 'manuscript' w.pk %}" target="_blank">查看原稿 ↗ {{ w.title }}</a> · {{ w.author.name }} · {{ w.channel.name }} · {{ w.published_at|date:"Y-m-d" }} {{ w.hint }}</small>{% endfor %}
+<label>投稿作者<select name="author" id="claim-author"><option value="">选择一位作者</option>{% for a in people %}<option value="{{ a.pk }}" {% if a.pk == pub.author_id %}selected{% endif %}>{{ a.name }} · {{ a.pen }}{% if not a.active %}（历史作者）{% endif %}</option>{% endfor %}</select></label>
+<label>栏目<select name="channel" id="claim-channel"><option value="">未归栏</option>{% for c in channels %}<option value="{{ c.pk }}" {% if c.pk == pub.channel_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+<label>非投稿原因<input name="reason" maxlength="250" value="{{ request.POST.reason|default:pub.exclude_reason }}"></label>
+{% if pub.author_id %}<label class="check"><input type="checkbox" name="clear">改为非投稿或待认领时取消原认领</label>{% endif %}
+{% if linked %}<label class="check"><input type="checkbox" name="unlink">解除原稿关联（替换原稿时也需选中）</label>{% endif %}
+<div class="toolbar"><button class="button primary">保存归属</button><a href="{% url 'stats_claim' %}">返回认领列表</a></div></form></section>
+<section class="panel"><div class="panel-head"><h2>采集记录</h2><span>各日累计值</span></div>
+<div class="table-wrap"><table><thead><tr><th>采集日</th><th>阅读</th><th>分享</th><th>关注</th><th>完读率</th></tr></thead><tbody>{% for r in snapshots %}<tr><td>{{ r.stat_day|date:"Y-m-d" }}<small>{% if not r.batch_id %}旧版待核实{% elif r.stat_day == due %}七日快照{% else %}批次 #{{ r.batch_id }}{% endif %}</small></td><td>{{ r.read_count }}</td><td>{{ r.share_count }}</td><td>{{ r.follow_count }}</td><td>{{ r.completion_pct|floatformat:1 }}%</td></tr>{% endfor %}</tbody></table></div>
+{% include "parts/pager.html" with page=snapshots %}</section></div></div>
+{{ submitted|json_script:"submitted-claim" }}
+<script>
+const prior=JSON.parse(document.getElementById("submitted-claim").textContent);
+const fields=document.querySelector("#claim-work").form.elements;
+for(const k of ["work","author","channel","status"]) if(prior[k]) fields[k].value=prior[k];
+function syncWork(){
+ const option=fields.work.selectedOptions[0];
+ const use=Boolean(option?.value);
+ if(use){fields.author.value=option.dataset.author; fields.channel.value=option.dataset.channel;}
+ fields.author.disabled=fields.channel.disabled=use;
+}
+fields.work.addEventListener("change",()=>{if(fields.work.value)fields.status.value="claimed";syncWork();});
+syncWork();
+</script>{% endblock %}

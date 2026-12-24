@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block content %}
+<div class="intro intro-row"><div><h1>推文数据统计</h1><p>每日采集 · 北京时间　{% if stats_today %}今日已上传 · {{ stats_today.actor.label }} {{ stats_today.imported_at|date:"H:i" }}{% else %}今日尚未上传{% endif %}</p></div>
+{% if section != 'upload' %}<a class="button primary" href="{% url 'stats_upload' %}">＋ 上传统计表</a>{% endif %}</div>
+<nav class="stat-tabs" aria-label="统计导航">
+<a {% if section == 'dashboard' %}aria-current="page"{% endif %} href="{% url 'stats' %}{% if mode_name %}{% querystring page=None %}{% endif %}">统计总览</a>
+<a {% if section == 'report' and not author_view %}aria-current="page"{% endif %} href="{% url 'stats_report' %}{% if mode_name %}{% querystring page=None %}{% endif %}">推文明细</a>
+<a {% if author_view %}aria-current="page"{% endif %} href="{% url 'stats_authors' %}{% if mode_name %}{% querystring page=None %}{% endif %}">作者贡献</a>
+<a {% if section == 'claim' or section == 'detail' %}aria-current="page"{% endif %} href="{% url 'stats_claim' %}">作者认领{% if stats_pending %} · {{ stats_pending }}{% endif %}</a>
+<a {% if section == 'history' %}aria-current="page"{% endif %} href="{% url 'stats_history' %}">导入记录</a>
+</nav>
+{% if mode_name %}
+<form class="toolbar filter" method="get">
+<select name="mode" aria-label="统计口径"><option value="seven">七日统计</option><option value="latest" {% if latest %}selected{% endif %}>最新累计</option></select>
+<label>发表自 <input type="date" name="start" value="{{ request.GET.start }}"></label><label>至 <input type="date" name="end" value="{{ request.GET.end }}"></label>
+<label>采集截至 <input type="date" name="until" max="{{ today|date:'Y-m-d' }}" value="{{ request.GET.until }}"></label>
+<select name="channel" aria-label="栏目"><option value="">全部栏目</option>{% for c in channels %}<option value="{{ c.pk }}" {% if request.GET.channel == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+<select name="author" aria-label="作者"><option value="">全部作者</option>{% for a in people %}<option value="{{ a.pk }}" {% if request.GET.author == a.pk|stringformat:"s" %}selected{% endif %}>{{ a.name }} · {{ a.pen }}</option>{% endfor %}</select>
+<select name="position" aria-label="位置"><option value="">全部位置</option>{% for n in positions %}<option {% if request.GET.position == n|stringformat:"s" %}selected{% endif %} value="{{ n }}">{% if n == 1 %}头条{% elif n == 2 %}次条{% else %}第 {{ n }} 条{% endif %}</option>{% endfor %}</select>
+<input type="search" name="q" placeholder="推文标题" value="{{ request.GET.q }}" aria-label="推文标题"><button class="button">查询</button><a href="{{ request.path }}">重置</a>
+</form>
+<p class="stat-caption">{% if latest %}每篇取截至 {{ cutoff|date:"Y-m-d" }} 的最新有效快照，含非投稿、待认领。作者排行只含已认领投稿。{% else %}按微信发表日期加 7 个自然日取值，只统计已认领投稿。未取得的快照不计零。{% endif %} 阅读人数按篇相加，跨篇未去重。</p>
+{% endif %}
+{% block stats %}{% endblock %}{% endblock %}

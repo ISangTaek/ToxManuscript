@@ -1,42 +1,6 @@
-{% extends "base.html" %}{% block content %}
-<p class="back"><a href="{% url 'stats' %}">← 返回数据总览</a></p>
-<div class="intro">
-  <h1>数据统计 · 认领作者</h1>
-  <p>统计日 {{ day|date:"Y-m-d" }} · 对应 {{ target_day|date:"Y-m-d" }} 发布的文章。作者留空即视为非投稿，不纳入统计。</p>
-</div>
-<form method="post" class="panel settings-edit">
-  {% csrf_token %}
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>推文标题</th><th>发表时间</th><th>阅读</th><th>关注</th><th>完读率</th><th>作者</th><th>关联稿件</th></tr></thead>
-      <tbody>
-        {% for item in items %}
-        <tr>
-          <td><a class="table-title" href="{{ item.publication.url }}" rel="noreferrer" target="_blank">{{ item.publication.title }}</a></td>
-          <td>{{ item.publication.published_at|date:"m-d H:i"|default:"—" }}</td>
-          <td>{{ item.read_count }}</td>
-          <td>{{ item.follow_count }}</td>
-          <td>{{ item.completion_pct|floatformat:1 }}%</td>
-          <td><select name="author_{{ item.publication.pk }}">
-            <option value="">非投稿 / 不统计</option>
-            {% for author in authors %}
-            <option value="{{ author.pk }}" {% if item.publication.author_id == author.pk %}selected{% endif %}>{{ author.name }}</option>
-            {% endfor %}
-          </select></td>
-          <td><select name="manuscripts_{{ item.publication.pk }}" multiple size="2">
-            {% for m in candidates %}
-            <option value="{{ m.pk }}" {% if m.pk in item.linked_ids %}selected{% endif %}>{{ m.title|truncatechars:20 }}</option>
-            {% endfor %}
-          </select></td>
-        </tr>
-        {% empty %}<tr><td colspan="7" class="empty">该统计日没有待认领的文章。请确认上传的表格包含 {{ target_day|date:"Y-m-d" }} 发布的文章。</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <div class="card-body toolbar">
-    <button class="button primary" type="submit" {% if not items %}disabled{% endif %}>保存认领</button>
-    <a class="button" href="{% url 'stats_upload' %}">重新上传</a>
-    <a class="button" href="{% url 'stats_report' %}">查看统计结果</a>
-  </div>
-</form>
+{% extends 'stats_layout.html' %}{% block stats %}
+<form class="toolbar filter"><select name="state" aria-label="认领状态"><option value="all">全部推文</option>{% for key,label in choices %}<option value="{{ key }}" {% if state == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><label>采集日 <input type="date" name="day" value="{{ request.GET.day }}"></label><input type="search" placeholder="标题、姓名或笔名" name="q" value="{{ request.GET.q }}"><button class="button">查询</button><a href="?state=all">全部历史</a></form>
+<section class="panel table-wrap"><table><thead><tr><th>微信发表</th><th>推文</th><th>作者 / 状态</th><th>最近操作</th><th>操作</th></tr></thead><tbody>{% for p in page %}
+<tr><td>{{ p.published_at|date:"Y-m-d H:i" }}<small>第 {{ p.idx }} 条</small></td><td><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.channel.name|default:"未归栏" }}</small></td><td>{{ p.author.name }} {{ p.get_claim_status_display }}<small>{{ p.exclude_reason }}</small></td><td>{{ p.claimed_by.label|default:"—" }}<small>{{ p.claimed_at|date:"Y-m-d H:i" }}</small></td><td><a class="button small" href="{% url 'stats_detail' p.pk %}">核对归属</a></td></tr>
+{% empty %}<tr><td class="empty" colspan="5">此范围暂时没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table>{% include 'parts/pager.html' %}</section>
 {% endblock %}

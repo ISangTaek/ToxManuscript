@@ -405,3 +405,20 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .rank-bar { height:100%; background:var(--navy); border-radius:5px; }
 .rank-value { font-size:13px; text-align:right; font-variant-numeric:tabular-nums; }
 @media(max-width:1100px) { .chart-bars { height:170px; } .rank-row { grid-template-columns:minmax(0,1fr) 64px 44px; gap:7px; } }
+
+.stat-tabs {display:flex;gap:22px;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:20px}
+.stat-tabs a {white-space:nowrap;color:var(--muted);padding:9px 0;font-weight:600}
+.stat-tabs [aria-current]{border-bottom:3px solid var(--navy);color:var(--navy)}
+.stat-caption {font-size:13px;color:var(--muted);margin:-4px 0 18px}
+.stat-gaps {padding:14px 20px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.panel.stat-gaps {margin-bottom:20px}
+.stat-gaps summary {cursor:pointer;color:var(--blue);font-weight:600}
+.stat-month {display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.stat-month a {font-size:13px;padding:7px 0;border-radius:4px}
+.stat-month .done {background:#e3ebf7}
+.stat-month .off {color:#96918a}
+.stat-month .today {outline:1px solid var(--blue)}
+.stat-month .warn {color:var(--amber);background:#fff1d5}
+.stat-month .late {color:var(--red);background:#fbe6df}
+#claim-work,#claim-channel,#claim-author {max-width:100%;width:100%;min-width:0}
+.workspace-grid .fields label {min-width:0}

@@ -1,20 +1,19 @@
-{% extends "base.html" %}{% block content %}
-<div class="intro intro-row">
-  <div><h1>推文数据统计</h1><p>微信公众平台推文的阅读表现总览，数据来自每次导入的统计表。</p></div>
-  <a class="button primary" href="{% url 'stats_upload' %}"><span aria-hidden="true">＋</span> 上传统计表</a>
-</div>
-
+{% extends 'stats_layout.html' %}{% block stats %}
 <div class="stat-strip">
+
   <div class="stat"><span>已统计推文</span><strong>{{ totals.count }}</strong><small>篇</small></div>
-  <div class="stat"><span>累计阅读</span><strong>{{ totals.read }}</strong><small>人</small></div>
+  <div class="stat"><span>阅读人数合计</span><strong>{{ totals.read }}</strong><small>人</small></div>
   <div class="stat"><span>阅读后关注</span><strong>{{ totals.follow }}</strong><small>人</small></div>
-  <div class="stat"><span>平均完读率</span><strong>{{ totals.completion|floatformat:1 }}</strong><small>%</small></div>
+  <div class="stat"><span>篇均完读率</span><strong>{{ totals.completion|floatformat:1 }}</strong><small>%</small></div>
 </div>
 
+<details class="panel stat-gaps"><summary>数据核对 · 待认领 {{ pending }}　非投稿 {{ excluded }}　{% if not latest %}逾期缺失 {{ missing }}　{% endif %}待核对快照 {{ gaps|length }}</summary>
+<p><a href="{% url 'stats_claim' %}">进入待认领列表 →</a></p>
+{% for p in gaps %}<p>{{ p.issue }} · {{ p.published_at|date:"Y-m-d" }} · <a href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a></p>{% endfor %}</details>
 <div class="workspace-grid">
 <div class="stack">
   <section class="panel" id="trend">
-    <div class="panel-head"><div><h2>阅读趋势</h2><span>按统计日汇总的阅读人数</span></div><a href="{% url 'stats_report' %}">查看明细 →</a></div>
+    <div class="panel-head"><div><h2>阅读趋势</h2><span>按发表日分组 · {{ mode_name }}阅读人数合计</span></div><a href="{% url 'stats_report' %}{% querystring %}">查看明细 →</a></div>
     {% if daily %}
     <div class="chart-bars">
       {% for d in daily %}
@@ -30,35 +29,19 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><div><h2>最近统计</h2><span>最新入库的推文指标</span></div><a href="{% url 'stats_report' %}">全部结果 →</a></div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>统计日</th><th>推文标题</th><th>作者</th><th>阅读</th><th>关注</th><th>完读率</th></tr></thead>
-        <tbody>
-          {% for item in recent %}
-          <tr>
-            <td>{{ item.stat_day|date:"m-d" }}</td>
-            <td><a class="table-title" href="{{ item.publication.url }}" rel="noreferrer" target="_blank">{{ item.publication.title }}</a></td>
-            <td>{{ item.publication.author.name }}</td>
-            <td>{{ item.read_count }}</td>
-            <td>{{ item.follow_count }}</td>
-            <td>{{ item.completion_pct|floatformat:1 }}%</td>
-          </tr>
-          {% empty %}<tr><td colspan="6" class="empty">暂无数据，点击右上角「上传统计表」开始。</td></tr>{% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <div class="panel-head"><div><h2>近期发表</h2><span>按微信发表时间排列</span></div><a href="{% url 'stats_report' %}{% querystring %}">全部结果 →</a></div>
+    {% include "parts/stats_rows.html" with listing=recent %}
   </section>
 </div>
 
 <aside class="stack">
   <section class="panel" id="authors">
-    <div class="panel-head"><div><h2>作者阅读排行</h2><span>累计阅读人数</span></div></div>
+    <div class="panel-head"><div><h2>作者阅读排行</h2><span>阅读人数合计人数</span></div></div>
     {% if authors %}
     <div class="rank-list">
       {% for a in authors %}
       <div class="rank-row">
-        <div class="rank-name"><span>{{ a.name }}</span><small>{{ a.count }} 篇</small></div>
+        <div class="rank-name"><span><a href="{% url 'stats_report' %}{% querystring author=a.person.pk %}">{{ a.name }}</a></span><small>{{ a.person.pen }} · {{ a.count }} 篇</small></div>
         <div class="rank-bar-wrap"><div class="rank-bar" style="width:{{ a.width }}%"></div></div>
         <strong class="rank-value">{{ a.read }}</strong>
       </div>
