@@ -1,4 +1,5 @@
 """Read the original WeChat BIFF workbook without persisting uploaded bytes."""
+
 import math
 import re
 from datetime import datetime
@@ -7,9 +8,18 @@ from urllib.parse import parse_qs, urlsplit
 import xlrd
 from django.core.exceptions import ValidationError
 
-HEADERS = dict(title="内容标题", date="发表日期", published_at="发表时间", read_count="阅读人数",
-               share_count="分享人数", follow_count="阅读后关注人数", deliver_count="送达人数",
-               deliver_completion="送达完成率", read_completion="阅读完成率", url="内容url")
+HEADERS = dict(
+    title="内容标题",
+    date="发表日期",
+    published_at="发表时间",
+    read_count="阅读人数",
+    share_count="分享人数",
+    follow_count="阅读后关注人数",
+    deliver_count="送达人数",
+    deliver_completion="送达完成率",
+    read_completion="阅读完成率",
+    url="内容url",
+)
 METRICS = tuple(list(HEADERS)[3:9])
 
 
@@ -19,8 +29,12 @@ def parse_url(url):
         raise ValueError("链接须为微信公众平台文章地址")
     query = parse_qs(link.query)
     fields = {}
-    for key, pattern in (("__biz", r"[\w+/=-]{1,100}"), ("mid", r"[0-9]{1,32}"),
-                         ("idx", r"[1-9]\d{0,3}"), ("sn", r"[0-9a-fA-F]{32}")):
+    for key, pattern in (
+        ("__biz", r"[\w+/=-]{1,100}"),
+        ("mid", r"[0-9]{1,32}"),
+        ("idx", r"[1-9]\d{0,3}"),
+        ("sn", r"[0-9a-fA-F]{32}"),
+    ):
         values = query.get(key, [])
         if len(values) != 1 or not re.fullmatch(pattern, values[0]):
             raise ValueError(f"文章链接的 {key} 无效")
@@ -94,19 +108,21 @@ def parse_xls(raw, day, collected_time=None):
                 stamp = parse_date(cells["published_at"], book.datemode, True)
                 if stamp.date() != parse_date(cells["date"], book.datemode, False).date():
                     raise ValueError("发表日期与时间不一致")
-                if stamp.date() > day or (stamp.date() == day and collected_time and stamp.time() > collected_time):
+                if stamp.date() > day or (
+                    stamp.date() == day and collected_time and stamp.time() > collected_time
+                ):
                     raise ValueError("发表时间晚于采集时间，请核对原文件日期")
                 parts = parse_url(url)
                 metrics = {k: metric(k, cells[k]) for k in METRICS}
                 row = dict(title=title, url=url, published_at=stamp.isoformat(), **parts, **metrics)
                 if parts["sn"] in seen:
                     if seen[parts["sn"]] != row:
-                        raise ValidationError(f"第 {i+1} 行与同一篇文章的其他行冲突，请先核对原表。")
+                        raise ValidationError(f"第 {i + 1} 行与同一篇文章的其他行冲突，请先核对原表。")
                     raise ValueError("同表重复，已保留第一行")
                 seen[parts["sn"]] = row
                 rows.append(row)
             except (ValueError, OverflowError, xlrd.XLDateError) as exc:
-                errors.append(f"第 {i+1} 行 · {exc}")
+                errors.append(f"第 {i + 1} 行 · {exc}")
         if not rows:
             raise ValidationError(["没有有效数据。", *errors[:10]])
         if len({r["biz"] for r in rows}) != 1:

@@ -9,10 +9,9 @@ from .workflow import round_end
 class StatsUploadForm(forms.Form):
     file = forms.FileField(label="数据统计表（.xls）")
     stat_day = forms.DateField(
-        label="实际下载日期", widget=forms.DateInput(attrs={"type": "date"}),
+        label="实际下载日期", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
         help_text="延迟上传请填写原文件的下载日。七日统计按北京时间计算。",
     )
-
 
     collected_time = forms.TimeField(label="实际下载时间（可选）", required=False,
                                      widget=forms.TimeInput(attrs={"type": "time"}))

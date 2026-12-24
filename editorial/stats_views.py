@@ -30,14 +30,18 @@ def show(request, section, **values):
 def stats_dashboard(request):
     data = stats_reporting.report(request.GET)
     recent = StatsImportBatch.objects.select_related("actor").first()
+    data["authors"] = [a for a in data["authors"] if a["count"]]
     return show(request, "dashboard", **data, recent=data["rows"][:10], last_batch=recent)
 
 
 def results(request, authors=False):
     data = stats_reporting.report(request.GET)
     if request.GET.get("export"):
-        audit(request.user, "导出推文统计", data["mode_name"] + (" · 作者 " if authors else " · 明细 ") +
-              request.GET.urlencode()[:400])
+        audit(
+            request.user,
+            "导出推文统计",
+            data["mode_name"] + (" · 作者 " if authors else " · 明细 ") + request.GET.urlencode()[:400],
+        )
         return stats_reporting.export(data, authors)
     listing = data["authors"] if authors else data["rows"]
     return show(request, "report", **data, author_view=authors, page=page(request, listing))
@@ -57,37 +61,60 @@ def stats_authors(request):
 @require_http_methods(["GET", "POST"])
 def stats_upload(request):
     form = StatsUploadForm(initial={"stat_day": timezone.localdate()})
+    stats_reporting.activation()
     if request.method == "POST":
         try:
             if request.POST.get("ticket"):
-                batch, created = stats_service.commit(request.user, request.POST["ticket"], request.POST.get("accept")=="1")
-                messages.success(request, ("导入完成" if created else "已导入，未重复写入") +
-                                 f" · 批次 #{batch.pk} · 有效 {batch.summary['valid']} 篇")
-                return redirect(reverse("stats_claim")+f"?day={batch.day}&state=pending")
+                batch, created = stats_service.commit(
+                    request.user, request.POST["ticket"], request.POST.get("accept") == "1"
+                )
+                messages.success(
+                    request,
+                    ("导入完成" if created else "已导入，未重复写入")
+                    + f" · 批次 #{batch.pk} · 有效 {batch.summary['valid']} 篇",
+                )
+                return redirect(reverse("stats_claim") + f"?day={batch.day}&state=pending")
             form = StatsUploadForm(request.POST, request.FILES)
             if form.is_valid():
-                return show(request,"upload", **stats_service.preview(request.user, form.cleaned_data))
+                return show(request, "upload", **stats_service.preview(request.user, form.cleaned_data))
         except ValidationError as exc:
             for msg in exc.messages:
                 messages.error(request, msg)
             if isinstance(exc, stats_service.Conflict):
-                response = show(request,"upload", form=form)
+                response = show(request, "upload", form=form)
                 response.status_code = 409
                 return response
-    return show(request,"upload", form=form)
+    return show(request, "upload", form=form)
 
 
 @access("chief")
 def stats_claim(request):
     state = request.GET.get("state", "pending")
     pubs = Publication.objects.select_related("author", "channel", "claimed_by")
+    batch_id = request.GET.get("batch", "")
+    batch = None
+    if batch_id.isdecimal() and len(batch_id) <= 18:
+        batch = get_object_or_404(StatsImportBatch, pk=batch_id)
+        if "articles" in batch.summary:
+            pubs = pubs.filter(sn__in=batch.summary["articles"])
+        else:
+            pubs = pubs.filter(stats__batch=batch)
     if state in Publication.Status.values:
         pubs = pubs.filter(claim_status=state)
     if day := date_value(request.GET.get("day")):
         pubs = pubs.filter(stats__stat_day=day)
-    if q := request.GET.get("q","").strip():
-        pubs = pubs.filter(Q(title__icontains=q)|Q(author__name__icontains=q)|Q(author__pen__icontains=q))
-    return show(request,"claim", page=page(request,pubs), state=state, choices=Publication.Status.choices)
+    if q := request.GET.get("q", "").strip():
+        pubs = pubs.filter(
+            Q(title__icontains=q) | Q(author__name__icontains=q) | Q(author__pen__icontains=q)
+        )
+    return show(
+        request,
+        "claim",
+        page=page(request, pubs),
+        state=state,
+        batch=batch,
+        choices=Publication.Status.choices,
+    )
 
 
 @access("chief")
@@ -102,18 +129,26 @@ def detail(request, pk):
             return redirect("stats_claim" if changed else request.path)
         except (ValidationError, ValueError, OverflowError) as exc:
             conflict = isinstance(exc, stats_service.Conflict)
-            messages.error(request, exc.messages[0] if isinstance(exc, ValidationError) else "所选记录无效。")
+            messages.error(
+                request, exc.messages[0] if isinstance(exc, ValidationError) else "所选记录无效。"
+            )
             pub.refresh_from_db()
-    snapshots = page(request,pub.stats.select_related("batch"))
+    snapshots = page(request, pub.stats.select_related("batch"))
     for row in snapshots:
-        row.completion_pct = row.read_completion*100
-    response = show(request,"detail", pub=pub,
-        submitted={k: request.POST.get(k) for k in ("work","author","channel","status")},
-        due=timezone.localdate(pub.published_at)+timedelta(days=7) if pub.published_at else None,
-        people=Author.objects.filter(Q(active=True)|Q(pk=pub.author_id)).order_by("name", "pk"),
-        channels=Channel.objects.all(), linked=pub.manuscripts.select_related("author"),
-        candidates=stats_claims.candidates(pub, request.GET.get("q","").strip()),
-        snapshots=snapshots, conflict=conflict)
+        row.completion_pct = row.read_completion * 100
+    response = show(
+        request,
+        "detail",
+        pub=pub,
+        submitted={k: request.POST.get(k) for k in ("work", "author", "channel", "status")},
+        due=timezone.localdate(pub.published_at) + timedelta(days=7) if pub.published_at else None,
+        people=Author.objects.all().order_by("name", "pk"),
+        channels=Channel.objects.all(),
+        linked=pub.manuscripts.select_related("author"),
+        candidates=stats_claims.candidates(pub, request.GET.get("q", "").strip()),
+        snapshots=snapshots,
+        conflict=conflict,
+    )
     if conflict:
         response.status_code = 409
     return response
@@ -126,24 +161,52 @@ def history(request):
     today = timezone.localdate()
     if request.method == "POST":
         hour = request.POST.get("hour", "")
-        if hour.isdecimal() and len(hour)<=2 and int(hour)<24:
+        if hour.isdecimal() and len(hour) <= 2 and int(hour) < 24:
             config.stats_hour = int(hour)
             config.stats_reminder = bool(request.POST.get("enabled"))
-            config.save(update_fields=["stats_hour","stats_reminder"])
+            config.save(update_fields=["stats_hour", "stats_reminder"])
             audit(request.user, "修改统计提醒", f"{config.stats_hour} 时 · {config.stats_reminder}")
             return redirect("stats_history")
-        messages.error(request,"请选择有效小时。")
+        messages.error(request, "请选择有效小时。")
     month = (date_value(request.GET.get("month")) or today).replace(day=1)
-    if not 2012 <= month.year <= today.year+1:
+    if not 2012 <= month.year <= today.year + 1:
         month = today.replace(day=1)
     batches = StatsImportBatch.objects.select_related("actor")
     dates = {b.day for b in batches.filter(day__year=month.year, day__month=month.month)}
-    warn = {b.day for b in batches.filter(day__in=dates) if b.summary.get("errors") or b.summary.get("missing")}
-    weeks = [[(d, "blank" if d.month!=month.month else "warn" if d in warn else
-               "done" if d in dates else "off" if d<config.stats_start or d>today else
-               "today" if d==today else "late") for d in week]
-             for week in calendar.Calendar().monthdatescalendar(month.year, month.month)]
+    warn = {
+        b.day
+        for b in batches.filter(day__in=dates)
+        if b.summary.get("errors") or b.summary.get("missing")
+    }
+    weeks = [
+        [
+            (
+                d,
+                "blank"
+                if d.month != month.month
+                else "warn"
+                if d in warn
+                else "done"
+                if d in dates
+                else "off"
+                if d < config.stats_start or d > today
+                else "today"
+                if d == today
+                else "late",
+            )
+            for d in week
+        ]
+        for week in calendar.Calendar().monthdatescalendar(month.year, month.month)
+    ]
     if day := date_value(request.GET.get("day")):
         batches = batches.filter(day=day)
-    return show(request,"history", weeks=weeks, month=month, config=config,
-                prev=month-timedelta(days=1), next=month+timedelta(days=32), page=page(request,batches))
+    return show(
+        request,
+        "history",
+        weeks=weeks,
+        month=month,
+        config=config,
+        prev=month - timedelta(days=1),
+        next=month + timedelta(days=32),
+        page=page(request, batches),
+    )

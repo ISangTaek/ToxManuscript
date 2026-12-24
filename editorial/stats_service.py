@@ -4,6 +4,7 @@ from hashlib import sha256
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from .models import Account, ArticleStat, Publication, StatsImportBatch
@@ -33,9 +34,17 @@ def plan(data):
         raise ValidationError("文件与系统已登记的公众号不一致。")
     other = StatsImportBatch.objects.filter(digest=data["digest"]).exclude(day=day).exists()
     existing = Publication.objects.in_bulk([r["sn"] for r in rows], field_name="sn")
-    snapshots = {s.publication_id: s for s in ArticleStat.objects.filter(stat_day=day)}
-    newest = dict(ArticleStat.objects.filter(publication__in=existing.values()).order_by(
-        "stat_day").values_list("publication_id", "stat_day"))
+    snapshots = {
+        s.publication_id: s
+        for s in ArticleStat.objects.filter(stat_day=day, publication__in=existing.values())
+    }
+    newest = dict(
+        ArticleStat.objects.filter(publication__in=existing.values())
+        .order_by()
+        .values("publication_id")
+        .annotate(last=Max("stat_day"))
+        .values_list("publication_id", "last")
+    )
     new = corrected = unchanged = seven = 0
     before, changes, writes = [], [], []
     for row in rows:
@@ -45,37 +54,66 @@ def plan(data):
         attrs["published_at"] = stamp
         seven += stamp.date() == due
         metrics = {k: row[k] for k in METRICS}
-        if pub and ((pub.published_at and timezone.localdate(pub.published_at) != stamp.date())
-                    or (pub.mid and (pub.mid != row["mid"] or pub.idx != row["idx"]))):
+        if pub and (
+            (pub.published_at and timezone.localdate(pub.published_at) != stamp.date())
+            or (pub.mid and (pub.mid != row["mid"] or pub.idx != row["idx"]))
+        ):
             raise ValidationError(f"文章标识与原发表日期或批次冲突，请核实《{pub.title}》。")
         if not pub:
             new += 1
             pub = Publication(**attrs)
         old = snapshots.get(pub.pk)
         update_meta = newest.get(pub.pk, day) <= day
-        before.append([pub.pk, pub.title, pub.url, str(pub.published_at), update_meta,
-                       old.batch_id if old else None, [getattr(old,k) for k in METRICS] if old else None])
+        before.append(
+            [
+                pub.pk,
+                pub.title,
+                pub.url,
+                str(pub.published_at),
+                update_meta,
+                old.batch_id if old else None,
+                [getattr(old, k) for k in METRICS] if old else None,
+            ]
+        )
         diff = []
         if old:
-            diff = [f"{HEADERS[k]} {getattr(old,k)} → {val}" for k,val in metrics.items()
-                    if getattr(old,k) != val]
+            diff = [
+                f"{HEADERS[k]} {getattr(old, k)} → {val}"
+                for k, val in metrics.items()
+                if getattr(old, k) != val
+            ]
             if not old.batch_id:
                 diff.append("复核旧版数据来源")
         if update_meta and pub.pk:
-            for k, label in (("title","标题"), ("published_at","发表时间"), ("url","链接")):
-                if getattr(pub,k) != attrs[k]:
-                    diff.append(f"{label} {getattr(pub,k)} → {attrs[k]}")
+            for k, label in (("title", "标题"), ("published_at", "发表时间"), ("url", "链接")):
+                if getattr(pub, k) != attrs[k]:
+                    diff.append(f"{label} {getattr(pub, k)} → {attrs[k]}")
         if diff:
             changes.append(dict(title=row["title"], diff=diff))
         if old:
             corrected += bool(diff)
             unchanged += not diff
         writes.append((pub, attrs, update_meta, metrics))
-    missing = list(Publication.objects.filter(published_at__date=due).exclude(
-        sn__in=[r["sn"] for r in rows]).order_by("pk").values_list("title", flat=True))
-    summary = dict(total=len(rows)+len(data["errors"]), valid=len(rows), new=new, seven=seven,
-                   corrected=corrected, unchanged=unchanged, added=len(rows)-corrected-unchanged,
-                   changes=changes, errors=data["errors"], missing=missing, reused=other)
+    missing = list(
+        Publication.objects.filter(published_at__date=due)
+        .exclude(sn__in=[r["sn"] for r in rows])
+        .order_by("pk")
+        .values_list("title", flat=True)
+    )
+    summary = dict(
+        articles=[r["sn"] for r in rows],
+        total=len(rows) + len(data["errors"]),
+        valid=len(rows),
+        new=new,
+        seven=seven,
+        corrected=corrected,
+        unchanged=unchanged,
+        added=len(rows) - corrected - unchanged,
+        changes=changes,
+        errors=data["errors"],
+        missing=missing,
+        reused=other,
+    )
     return summary, writes, sha256(repr([before, summary]).encode()).hexdigest()
 
 
@@ -87,15 +125,29 @@ def preview(actor, cleaned):
     if StatsImportBatch.objects.filter(day=day, digest=digest).exists():
         raise ValidationError("该文件在这一天已成功导入，无需重复操作。")
     rows, errors = parse_xls(raw, day, clock)
-    data = dict(actor=actor.pk, day=day.isoformat(), clock=clock.isoformat() if clock else None,
-                filename=file.name, digest=digest, rows=rows, errors=errors)
+    data = dict(
+        actor=actor.pk,
+        day=day.isoformat(),
+        clock=clock.isoformat() if clock else None,
+        filename=file.name,
+        digest=digest,
+        rows=rows,
+        errors=errors,
+    )
     summary, _, checksum = plan(data)
     data["checksum"] = checksum
     ticket = signing.dumps(data, salt=SALT, compress=True)
     if len(ticket) > 2400000:
         raise ValidationError("预览过大，请分段导出后再上传。")
-    return dict(summary=summary, ticket=ticket, day=day, due=day-WEEK, filename=file.name,
-                first=min(r["published_at"][:10] for r in rows), last=max(r["published_at"][:10] for r in rows))
+    return dict(
+        summary=summary,
+        ticket=ticket,
+        day=day,
+        due=day - WEEK,
+        filename=file.name,
+        first=min(r["published_at"][:10] for r in rows),
+        last=max(r["published_at"][:10] for r in rows),
+    )
 
 
 @transaction.atomic
@@ -117,9 +169,14 @@ def commit(actor, ticket, accepted):
         raise Conflict("预览后数据已发生变化，请重新上传并核对差异。")
     if any(summary[k] for k in ("reused", "changes", "errors", "missing")) and not accepted:
         raise ValidationError("请先确认差异、异常行和日期。")
-    batch = StatsImportBatch.objects.create(day=day, actor=actor, filename=data["filename"],
-        digest=data["digest"], collected_time=time.fromisoformat(data["clock"]) if data["clock"] else None,
-        summary=summary)
+    batch = StatsImportBatch.objects.create(
+        day=day,
+        actor=actor,
+        filename=data["filename"],
+        digest=data["digest"],
+        collected_time=time.fromisoformat(data["clock"]) if data["clock"] else None,
+        summary=summary,
+    )
     for pub, attrs, update_meta, metrics in writes:
         if not pub.pk:
             pub.save()
@@ -130,6 +187,12 @@ def commit(actor, ticket, accepted):
         elif not pub.biz:
             pub.biz = attrs["biz"]
             pub.save(update_fields=["biz"])
-        ArticleStat.objects.update_or_create(publication=pub, stat_day=day, defaults=dict(metrics, batch=batch))
-    audit(actor, "导入推文统计", f"统计批次 #{batch.pk} · {day} · {batch.filename} · 有效 {summary['valid']} 篇 · 修正 {summary['corrected']} 篇")
+        ArticleStat.objects.update_or_create(
+            publication=pub, stat_day=day, defaults=dict(metrics, batch=batch)
+        )
+    audit(
+        actor,
+        "导入推文统计",
+        f"统计批次 #{batch.pk} · {day} · {batch.filename} · 有效 {summary['valid']} 篇 · 修正 {summary['corrected']} 篇",
+    )
     return batch, True

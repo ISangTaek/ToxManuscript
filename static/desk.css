@@ -422,3 +422,8 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .stat-month .late {color:var(--red);background:#fbe6df}
 #claim-work,#claim-channel,#claim-author {max-width:100%;width:100%;min-width:0}
 .workspace-grid .fields label {min-width:0}
+
+@media (max-width: 540px) {
+  .stat-tabs {flex-wrap:wrap; gap:0 16px}
+  .stat-tabs a {font-size:13px}
+}

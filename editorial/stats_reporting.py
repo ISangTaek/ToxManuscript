@@ -1,4 +1,5 @@
 """Pick one snapshot per publication before calculating any totals."""
+
 from collections import defaultdict
 from datetime import timedelta
 from statistics import median
@@ -38,12 +39,20 @@ def summary(rows):
     deliveries = {}
     for r in rows:
         p = r.publication
-        deliveries[p.biz, p.mid or p.sn] = r.deliver_count
-    return dict(count=len(rows), read=sum(reads), share=sum(r.share_count for r in rows),
-                follow=sum(r.follow_count for r in rows), deliveries=sum(deliveries.values()),
-                mean=sum(reads)/len(rows) if rows else None, peak=max(reads, default=None),
-                median=median(reads) if reads else None,
-                completion=sum(r.read_completion for r in rows)*100/len(rows) if rows else None)
+        key = p.biz, p.mid or p.sn
+        if key not in deliveries or deliveries[key].stat_day < r.stat_day:
+            deliveries[key] = r
+    return dict(
+        count=len(rows),
+        read=sum(reads),
+        share=sum(r.share_count for r in rows),
+        follow=sum(r.follow_count for r in rows),
+        deliveries=sum(r.deliver_count for r in deliveries.values()),
+        mean=sum(reads) / len(rows) if rows else None,
+        peak=max(reads, default=None),
+        median=median(reads) if reads else None,
+        completion=sum(r.read_completion for r in rows) * 100 / len(rows) if rows else None,
+    )
 
 
 def report(params):
@@ -52,6 +61,7 @@ def report(params):
     cutoff = min(date_value(params.get("until")) or today, today)
     start = activation().stats_start
     pubs = Publication.objects.select_related("author", "channel", "claimed_by")
+    pubs = pubs.exclude(published_at__date__gt=cutoff)
     for key, field in (("author", "author_id"), ("channel", "channel_id"), ("position", "idx")):
         value = params.get(key, "")
         if value.isdecimal() and len(value) < 10:
@@ -61,8 +71,9 @@ def report(params):
             pubs = pubs.filter(**{"published_at__date__" + field: day})
     if params.get("q"):
         pubs = pubs.filter(title__icontains=params["q"].strip()[:250])
-    pool = ArticleStat.objects.filter(publication=OuterRef("pk"), stat_day__lte=cutoff,
-                                      batch__isnull=False)
+    pool = ArticleStat.objects.filter(
+        publication=OuterRef("pk"), stat_day__lte=cutoff, batch__isnull=False
+    )
     if not latest:
         pool = pool.filter(stat_day=Cast(TruncDate("publication__published_at") + WEEK, DateField()))
     pubs = pubs.annotate(chosen=Subquery(pool.order_by("-stat_day").values("pk")[:1]))
@@ -97,39 +108,116 @@ def report(params):
             groups[p.author_id].append(row)
     for pk, a in authors.items():
         group = groups[pk]
-        a.update(summary(group), name=a["person"].name,
-                 first=sum(i.publication.idx == 1 for i in group),
-                 second=sum(i.publication.idx == 2 for i in group))
+        a.update(
+            summary(group),
+            name=a["person"].name,
+            first=sum(i.publication.idx == 1 for i in group),
+            second=sum(i.publication.idx == 2 for i in group),
+        )
     ranks = sorted(authors.values(), key=lambda a: (-a["read"], a["person"].pk))
     daily = [dict(day=d, label=d.strftime("%m-%d"), **summary(by_day[d])) for d in sorted(by_day)[-12:]]
     for entries, key in ((daily, "height"), (ranks, "width")):
         top = max((x["read"] for x in entries), default=0) or 1
         for x in entries:
-            x[key] = round(x["read"]*100/top, 1)
-    return dict(latest=latest, mode_name="最新累计" if latest else "七日统计", cutoff=cutoff,
-                rows=rows, totals=summary(rows), gaps=gaps, daily=daily, authors=ranks,
-                pending=sum(p.claim_status=="pending" for p in pubs),
-                excluded=sum(p.claim_status=="excluded" for p in pubs),
-                missing=sum(p.issue=="缺失七日数据" for p in gaps),
-                channels=Channel.objects.all(), people=Author.objects.filter(publications__isnull=False).distinct(),
-                positions=Publication.objects.order_by("idx").values_list("idx", flat=True).distinct())
+            x[key] = round(x["read"] * 100 / top, 1)
+    return dict(
+        latest=latest,
+        mode_name="最新累计" if latest else "七日统计",
+        cutoff=cutoff,
+        rows=rows,
+        totals=summary(rows),
+        gaps=gaps,
+        daily=daily,
+        authors=ranks,
+        pending=sum(p.claim_status == "pending" for p in pubs),
+        excluded=sum(p.claim_status == "excluded" for p in pubs),
+        missing=sum(p.issue == "缺失七日数据" for p in gaps),
+        channels=Channel.objects.all(),
+        people=Author.objects.filter(publications__isnull=False).distinct(),
+        positions=Publication.objects.order_by("idx").values_list("idx", flat=True).distinct(),
+    )
 
 
 def export(data, authors=False):
     if authors:
-        return download("author-contributions",
-            ["口径", "作者", "笔名", "已发表", "有效篇数", "缺失", "阅读合计", "篇均阅读", "中位数", "最高",
-             "分享", "关注", "篇均完读率", "头条", "次条"],
-            [(data["mode_name"], a["name"], a["person"].pen, a["published"], a["count"], a["missing"],
-              a["read"], a["mean"], a["median"], a["peak"], a["share"], a["follow"],
-              f"{a['completion']:.1f}%" if a["count"] else "", a["first"], a["second"]) for a in data["authors"]])
+        return download(
+            "author-contributions",
+            [
+                "口径",
+                "作者",
+                "笔名",
+                "已发表",
+                "有效篇数",
+                "缺失",
+                "阅读合计",
+                "篇均阅读",
+                "中位数",
+                "最高",
+                "分享",
+                "关注",
+                "篇均完读率",
+                "头条",
+                "次条",
+            ],
+            [
+                (
+                    data["mode_name"],
+                    a["name"],
+                    a["person"].pen,
+                    a["published"],
+                    a["count"],
+                    a["missing"],
+                    a["read"] if a["count"] else None,
+                    a["mean"],
+                    a["median"],
+                    a["peak"],
+                    a["share"] if a["count"] else None,
+                    a["follow"] if a["count"] else None,
+                    f"{a['completion']:.1f}%" if a["count"] else "",
+                    a["first"],
+                    a["second"],
+                )
+                for a in data["authors"]
+            ],
+        )
     rows = []
     for r in data["rows"]:
         p = r.publication
-        rows.append((data["mode_name"], r.stat_day, p.author.name if p.author else p.get_claim_status_display(),
-                     p.channel.name if p.channel else "", p.title,
-                     timezone.localtime(p.published_at).strftime("%Y-%m-%d %H:%M") if p.published_at else "",
-                     p.mid, p.idx, r.read_count, r.share_count, r.follow_count, r.deliver_count,
-                     f"{r.delivery_pct:.1f}%" if r.delivery_pct is not None else "", f"{r.completion_pct:.1f}%"))
-    return download("article-stats", ["口径", "采集日", "作者", "栏目", "标题", "发表时间（北京）", "群发批次",
-                    "位置", "阅读人数", "分享人数", "阅读后关注", "送达人数", "送达完成率", "阅读完成率"], rows)
+        rows.append(
+            (
+                data["mode_name"],
+                r.stat_day,
+                p.author.name if p.author else p.get_claim_status_display(),
+                p.channel.name if p.channel else "",
+                p.title,
+                timezone.localtime(p.published_at).strftime("%Y-%m-%d %H:%M") if p.published_at else "",
+                p.mid,
+                p.idx,
+                r.read_count,
+                r.share_count,
+                r.follow_count,
+                r.deliver_count,
+                f"{r.delivery_pct:.1f}%" if r.delivery_pct is not None else "",
+                f"{r.completion_pct:.1f}%",
+            )
+        )
+    return download(
+        "article-stats",
+        [
+            "口径",
+            "采集日",
+            "作者",
+            "栏目",
+            "标题",
+            "发表时间（北京）",
+            "群发批次",
+            "位置",
+            "阅读人数",
+            "分享人数",
+            "阅读后关注",
+            "送达人数",
+            "送达完成率",
+            "阅读完成率",
+        ],
+        rows,
+    )
