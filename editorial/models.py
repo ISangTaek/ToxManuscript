@@ -383,6 +383,9 @@ class System(models.Model):
     uid_validity = models.CharField(max_length=40, blank=True)
     last_uid = models.PositiveBigIntegerField(default=0)
     calendar_version = models.PositiveBigIntegerField(default=0)
+    stats_start = models.DateField(null=True, blank=True)
+    stats_reminder = models.BooleanField(default=True)
+    stats_hour = models.PositiveSmallIntegerField(default=10)
     temporary_default = models.BooleanField(default=True)
     cooldown_minutes = models.PositiveIntegerField(default=1440)
     last_recovery = models.DateTimeField(null=True, blank=True)
@@ -399,6 +402,16 @@ class System(models.Model):
 
 class Publication(models.Model):
     """公众号推文档案：以微信文章 sn 为唯一身份，承接系统外产生的正式标题。"""
+    class Status(models.TextChoices):
+        PENDING = "pending", "待认领"
+        CLAIMED = "claimed", "已认领"
+        EXCLUDED = "excluded", "非投稿"
+
+    biz = models.CharField(max_length=100, blank=True)
+    channel = models.ForeignKey(Channel, null=True, blank=True, on_delete=models.PROTECT)
+    claim_status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+    exclude_reason = models.CharField(max_length=250, blank=True)
+    revision = models.PositiveBigIntegerField(default=0)
     sn = models.CharField(max_length=32, unique=True)
     mid = models.CharField(max_length=32, blank=True)
     idx = models.PositiveSmallIntegerField(default=1)
@@ -422,7 +435,9 @@ class Publication(models.Model):
 class ArticleStat(models.Model):
     """推文在某个统计日的指标快照。"""
     publication = models.ForeignKey(Publication, on_delete=models.CASCADE, related_name="stats")
-    stat_day = models.DateField()
+    stat_day = models.DateField(db_index=True)
+    deliver_completion = models.FloatField(null=True)
+    batch = models.ForeignKey("StatsImportBatch", null=True, on_delete=models.PROTECT, related_name="snapshots")
     read_count = models.PositiveIntegerField(default=0)
     share_count = models.PositiveIntegerField(default=0)
     follow_count = models.PositiveIntegerField(default=0)
@@ -434,3 +449,17 @@ class ArticleStat(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["publication", "stat_day"], name="unique_publication_stat_day"),
         ]
+
+
+class StatsImportBatch(models.Model):
+    filename = models.CharField(max_length=255)
+    digest = models.CharField(max_length=64, db_index=True)
+    actor = models.ForeignKey(Account, on_delete=models.PROTECT)
+    imported_at = models.DateTimeField(default=timezone.now)
+    day = models.DateField(db_index=True)
+    collected_time = models.TimeField(null=True)
+    summary = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-imported_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["day", "digest"], name="unique_daily_file")]
