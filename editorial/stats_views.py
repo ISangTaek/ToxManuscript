@@ -277,9 +277,12 @@ def stats_claim(request):
                 messages.success(request, match_message(stats_matching.summary(decisions)))
                 return redirect("stats_claim")
             single = request.POST.get("single")
-            n = stats_claims.confirm_selected(
-                request.user, [single] if single else request.POST.getlist("selected")
+            tokens = (
+                request.POST.getlist("page_selected")
+                if request.POST.get("action") == "confirm_page"
+                else [single] if single else request.POST.getlist("selected")
             )
+            n = stats_claims.confirm_selected(request.user, tokens)
             messages.success(request, f"已人工确认 {n} 篇。")
         except ValidationError as exc:
             messages.error(request, exc.messages[0])
@@ -330,7 +333,7 @@ def stats_claim(request):
     )
     for p in listing:
         p.recommended = works.get(p.match_info.get("work"))
-        if p.match_kind == "review" and p.recommended and not p.match_info.get("conflicts"):
+        if p.match_kind == "review" and p.recommended:
             p.token = stats_claims.sign_candidate(p)
     return show(
         request,

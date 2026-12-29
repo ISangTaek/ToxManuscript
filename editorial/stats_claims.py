@@ -170,15 +170,18 @@ def confirm_selected(actor, tokens):
     seen = set()
     for pk, revision, info in sorted(selected, key=lambda x: x[0]):
         pub = Publication.objects.select_for_update().get(pk=pk)
+        # 带冲突提示的推荐也可由人工在列表页核验后直接确认；仍拦截数据变化与重复关联同一原稿。
         if (
             pub.match_kind != "review"
             or pub.revision != revision
             or pub.match_info != info
-            or info.get("conflicts")
             or index.decide(pub) != info
             or info["work"] in seen
+            or Publication.manuscripts.through.objects.filter(manuscript_id=info["work"])
+            .exclude(publication_id=pk)
+            .exists()
         ):
-            raise Conflict("候选已变化或存在冲突，未保存本批次，请刷新并逐篇核对。")
+            raise Conflict("候选已变化或重复关联同一原稿，未保存本批次，请刷新并核对。")
         seen.add(info["work"])
         claim(actor, pk, dict(status="claimed", work=info["work"], revision=str(revision)))
     return len(seen)
