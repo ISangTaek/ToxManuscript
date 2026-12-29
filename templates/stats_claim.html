@@ -35,8 +35,7 @@
 <section class="panel table-wrap match-list"><table><thead><tr><th class="pick-col">{% if can_confirm %}<input type="checkbox" id="pick-all" title="全选本页可确认项">{% endif %}</th><th>微信推文</th><th>系统原稿与作者</th><th>匹配依据</th><th>操作</th></tr></thead>
 <tbody>{% for p in page %}{% with i=p.match_info w=p.recommended %}
 <tr>
-{% if p.token %}<input type="hidden" form="confirm-candidates" name="page_selected" value="{{ p.token }}">{% endif %}
-<td class="pick-col">{% if p.token %}<label class="check"><input type="checkbox" form="confirm-candidates" name="selected" value="{{ p.token }}" aria-label="勾选确认"></label>{% endif %}</td>
+<td class="pick-col">{% if p.token %}<input type="hidden" form="confirm-candidates" name="page_selected" value="{{ p.token }}"><label class="check"><input type="checkbox" form="confirm-candidates" name="selected" value="{{ p.token }}" aria-label="勾选确认"></label>{% endif %}</td>
 <td data-label="微信推文"><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.published_at|date:"Y-m-d H:i" }} · 第 {{ p.idx }} 条</small></td>
 <td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ i.original|default:w.display_title }}</a>
 <small>{{ w.author.name }} · {{ w.author.pen }} · {{ w.channel.name }} · {{ w.get_state_display }} {{ w.published_at|date:"Y-m-d" }}</small>

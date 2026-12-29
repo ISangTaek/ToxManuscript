@@ -502,7 +502,12 @@ progress { width:82px; height:6px; accent-color:var(--blue) }
 .awards-admin .toolbar {margin:0}
 @media(max-width:760px){.awards-bar{align-items:stretch}.awards-filter label{flex-wrap:wrap}.awards-rank li{flex-wrap:wrap}}
 .match-confirm-bar {margin:0 0 10px}
-.match-list .pick-col,.match-list td:nth-child(1) {width:40px;text-align:center}
+.match-list th.pick-col,.match-list td.pick-col,.match-list td:nth-child(1) {width:34px;padding:8px 6px;text-align:center;white-space:nowrap}
 .match-list td:nth-child(2),.match-list td:nth-child(3) {width:30%}
 .match-list .pick-col .check {margin:0}
-@media(max-width:900px){.match-list tr td.pick-col {padding:8px 16px 0}}
+.match-list .pick-col input[type=checkbox] {margin:0;vertical-align:middle}
+@media(max-width:900px){
+  .match-list tr {display:grid;grid-template-columns:34px minmax(0,1fr)}
+  .match-list tr td.pick-col {grid-column:1;grid-row:1 / span 4;display:flex;align-items:flex-start;justify-content:center;width:auto;padding:14px 4px}
+  .match-list tr td:not(.pick-col) {grid-column:2;width:100%}
+}
