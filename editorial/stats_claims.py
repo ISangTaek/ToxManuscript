@@ -21,11 +21,23 @@ def candidates(pub, query):
             .prefetch_related("versions__attachment")
             .order_by("-published_at", "-pk")[:50]
         )
+    target = timezone.localdate(pub.published_at) if pub.published_at else None
+    entries = list(matching.Index().ranked(pub)[:12])
+    if target:
+        def near_date(row):
+            published = row[2].published_at
+            if not published:
+                return True
+            return abs((timezone.localdate(published) - target).days) <= 2
+        # 目标发表日前后 2 天的候选置顶，其余保持相似度排序。
+        entries.sort(key=lambda row: not near_date(row))
     options = []
-    for _, _, work, info in matching.Index().ranked(pub)[:12]:
+    for _, _, work, info in entries:
         work.hint = " · ".join(
             [info["source"], f"{info['similarity']}%", *info["evidence"], *info["conflicts"]]
         )
+        work.channel_name = work.channel.name if work.channel_id else "未归栏"
+        work.received_label = timezone.localtime(work.first_received).strftime("%Y-%m-%d") if work.first_received else "—"
         options.append(work)
     return options
 
@@ -70,6 +82,7 @@ def claim(actor, pk, data):
             ids = {work.pk}
             pub.author_id, pub.channel_id = work.author_id, work.channel_id
         else:
+            # 兼容分支：仅供历史数据更正与既有接口调用，认领 UI 不再暴露作者/栏目直选。
             author = data.get("author")
             if not author or not Author.objects.filter(pk=author).exists():
                 raise ValidationError("请选择原稿，或直接选择作者。")

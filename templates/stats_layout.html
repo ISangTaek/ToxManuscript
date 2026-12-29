@@ -8,6 +8,7 @@
 <a {% if section == 'claim' and state != 'excluded' or section == 'detail' %}aria-current="page"{% endif %} href="{% url 'stats_claim' %}">稿件匹配{% if stats_pending %} · {{ stats_pending }}{% endif %}</a>
 <a href="{% url 'stats_claim' %}?state=excluded" {% if state == 'excluded' %}aria-current="page"{% endif %}>排除区{% if excluded_total %} · {{ excluded_total }}{% endif %}</a>
 <a {% if section == 'history' %}aria-current="page"{% endif %} href="{% url 'stats_history' %}">导入记录</a>
+<a {% if section == 'awards' %}aria-current="page"{% endif %} href="{% url 'stats_awards' %}">评奖统计</a>
 </nav>
 {% if mode_name %}
 <form class="toolbar filter" method="get">

@@ -59,15 +59,17 @@ class AuthorForm(forms.ModelForm):
 
     class Meta:
         model = Author
-        fields = ("name", "pen", "pen_aliases", "email", "additional_emails", "active")
+        fields = ("name", "pen", "pen_aliases", "email", "additional_emails", "active",
+                  "article_award_banned_year")
         widgets = {"pen_aliases": forms.Textarea(attrs={"rows": 2})}
+        help_texts = {"article_award_banned_year": "填入年度（如 2026）后取消该作者当年「文章鬼手」评奖资格。"}
 
     def __init__(self, *args, sender=None, **kwargs):
         super().__init__(*args, **kwargs)
         if sender is not None:
             self.initial["email"] = sender
             self.fields["email"].disabled = True
-            for field in ("pen_aliases", "additional_emails", "active"):
+            for field in ("pen_aliases", "additional_emails", "active", "article_award_banned_year"):
                 del self.fields[field]
         elif self.instance.pk:
             emails = list(self.instance.emails.all())
@@ -129,9 +131,19 @@ class ChannelForm(forms.ModelForm):
 
     class Meta:
         model = Channel
-        fields = ("name", "aliases", "weekdays", "alert_days", "order")
+        fields = ("name", "aliases", "weekdays", "alert_days", "order", "award_group")
         widgets = {"aliases": forms.Textarea(attrs={"rows": 3})}
-        help_texts = {"aliases": "每行填一个名称，用于匹配邮件主题。", "weekdays": "不选择日期即按需发布。"}
+        help_texts = {
+            "aliases": "每行填一个名称，用于匹配邮件主题。",
+            "weekdays": "不选择日期即按需发布。",
+            "award_group": "6 个专栏栏目合并为一组参与月度评奖；设为「不参与」则不进入评奖范围。",
+        }
+
+    def clean(self):
+        data = super().clean()
+        if not data.get("award_group"):
+            data["award_group"] = Channel.AwardGroup.NONE
+        return data
 
 
 class CampaignForm(forms.ModelForm):

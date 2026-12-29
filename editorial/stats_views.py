@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from . import stats_claims, stats_matching, stats_reporting, stats_service
+from . import awards, stats_claims, stats_matching, stats_reporting, stats_service
 from .forms import StatsUploadForm
 from .models import (
     Author,
@@ -24,6 +24,7 @@ from .models import (
     StatsImportBatch,
 )
 from .publishing import date_value
+from .reporting import download
 from .stats_import import file_day
 from .views import access, screen
 from .word_titles import search
@@ -70,6 +71,61 @@ def stats_report(request):
 @access("stats")
 def stats_authors(request):
     return results(request, True)
+
+
+@access("stats")
+@require_http_methods(["GET", "POST"])
+def stats_awards(request):
+    """月度三类评奖与年度三奖；资格管理沿用 stats 全角色口径并写审计留痕。"""
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "author_ban":
+                author = get_object_or_404(Author, pk=request.POST.get("author"))
+                raw = request.POST.get("year", "").strip()
+                if raw:
+                    if not raw.isdecimal() or not 2012 <= int(raw) <= 2100:
+                        raise ValidationError("请输入有效年度（2012–2100），或留空解除禁赛。")
+                    year_value = int(raw)
+                else:
+                    year_value = None
+                author.article_award_banned_year = year_value
+                author.save(update_fields=["article_award_banned_year"])
+                audit(request.user, "设置文章鬼手禁赛", f"{author.name} · {year_value or '解除禁赛'}")
+                messages.success(request, f"已更新 {author.name} 的文章鬼手禁赛年度。")
+            elif action == "pub_disqualify":
+                pub = get_object_or_404(Publication, pk=request.POST.get("pub"))
+                flag = request.POST.get("disqualified") == "1"
+                pub.award_disqualified = flag
+                pub.save(update_fields=["award_disqualified"])
+                audit(request.user, "设置推文评奖剔除",
+                      f"#{pub.pk} {pub.title} · {'剔除' if flag else '恢复'}")
+                messages.success(request, f"《{pub.title}》已" + ("剔除评奖" if flag else "恢复参评") + "。")
+            else:
+                raise ValidationError("不支持的资格管理操作。")
+        except (ValidationError, ValueError) as exc:
+            messages.error(
+                request, exc.messages[0] if isinstance(exc, ValidationError) else "所选记录无效。"
+            )
+        return redirect(request.get_full_path())
+
+    data = awards.evaluate(
+        request.GET.get("mode", "month"),
+        request.GET.get("year"),
+        request.GET.get("month"),
+    )
+    if request.GET.get("export"):
+        header, rows = awards.csv_table(data)
+        audit(request.user, "导出评奖统计", data["label"] + " · " + request.GET.urlencode()[:300])
+        return download("award-ranks", header, rows)
+    payload = {k: v for k, v in data.items() if k != "mode_name"}
+    return show(
+        request, "awards",
+        **payload,
+        authors=Author.objects.filter(publications__stats_archived=False).distinct().order_by("name", "pk"),
+        channels=Channel.objects.all(),
+        months=range(1, 13),
+    )
 
 
 @access("stats")

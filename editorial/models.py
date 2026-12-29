@@ -68,6 +68,9 @@ class Author(models.Model):
     pen = models.CharField("笔名", max_length=80, unique=True)
     pen_aliases = models.TextField("其他署名", blank=True, help_text="每行填写一个曾用于稿件的署名。")
     active = models.BooleanField("参与供稿", default=True)
+    article_award_banned_year = models.PositiveIntegerField(
+        "文章鬼手禁赛年度", null=True, blank=True, db_index=True,
+    )
 
     class Meta:
         ordering = ["name", "pk"]
@@ -110,12 +113,23 @@ DAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日
 
 
 class Channel(models.Model):
+    class AwardGroup(models.TextChoices):
+        ANALYSIS = "analysis", "论文解析"
+        COLUMN = "column", "专栏"
+        BRIEF = "brief", "论文速读"
+        NONE = "none", "不参与"
+
     name = models.CharField("栏目名", max_length=70, unique=True)
     aliases = models.TextField("主题别名", blank=True)
     weekdays = models.JSONField("每周发布日", default=list, blank=True)
     alert_days = models.PositiveSmallIntegerField("提前预警天数", default=7)
     order = models.PositiveSmallIntegerField("显示顺序", default=50)
     tone = models.CharField(max_length=12, default="navy")
+    award_group = models.CharField(
+        "月度评奖类别", max_length=12, blank=True,
+        choices=AwardGroup.choices, default=AwardGroup.NONE,
+        help_text="6 个专栏栏目合并为「专栏」一组参与月度评奖。",
+    )
 
     class Meta:
         ordering = ["order", "pk"]
@@ -463,6 +477,7 @@ class Publication(models.Model):
     manuscripts = models.ManyToManyField(Manuscript, blank=True, related_name="publications")
     claimed_by = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
     claimed_at = models.DateTimeField(null=True, blank=True)
+    award_disqualified = models.BooleanField("评奖剔除", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
