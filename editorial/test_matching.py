@@ -136,3 +136,35 @@ class MatchTests(TestCase):
         work2.save()
         self.client.post("/stats/claim/", dict(action="confirm", selected=tokens))
         self.assertEqual(Publication.objects.filter(match_kind="manual").count(), 2)
+
+    def test_list_inline_confirm_accepts_conflicted_recommendation(self):
+        other = Author.objects.create(name="另一位作者", pen="别的署名")
+        twin = self.work("论文解析-别的署名-" + TITLE + "-修订.docx")
+        twin.author = other
+        twin.save(update_fields=["author"])
+        self.pub()
+        matching.rematch(self.editor)
+        p = Publication.objects.get()
+        self.assertEqual(p.match_kind, "review")
+        self.assertIn("多个相近候选", p.match_info["conflicts"])
+
+        listing = self.client.get("/stats/claim/?state=review")
+        self.assertContains(listing, "一键确认本页推荐")
+        tokens = [x.token for x in listing.context["page"]]
+        self.assertEqual(len(tokens), 1)
+        self.client.post("/stats/claim/", dict(action="confirm_page", page_selected=tokens))
+        p.refresh_from_db()
+        self.assertEqual(p.match_kind, "manual")
+        self.assertEqual(p.author, self.a)
+        self.assertEqual(p.manuscripts.get().pk, p.match_info["work"])
+
+    def test_inline_confirm_rejects_already_linked_work(self):
+        self.pub(1)
+        self.pub(2)
+        matching.rematch(self.editor)
+        listing = self.client.get("/stats/claim/?state=review")
+        tokens = [x.token for x in listing.context["page"]]
+        self.assertEqual(len(tokens), 2)
+        with self.assertRaises(stats_service.Conflict):
+            stats_claims.confirm_selected(self.editor, tokens)
+        self.assertEqual(Publication.objects.filter(match_kind="manual").count(), 0)

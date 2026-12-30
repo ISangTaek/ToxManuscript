@@ -1,0 +1,83 @@
+{% extends 'stats_layout.html' %}{% block stats %}
+<section class="panel card-body awards-head">
+<div class="awards-bar">
+<form method="get" class="toolbar awards-filter">
+<label>评奖模式<select name="mode" aria-label="评奖模式"><option value="month" {% if mode == 'month' %}selected{% endif %}>月度三类奖</option><option value="year" {% if mode == 'year' %}selected{% endif %}>年度三奖</option></select></label>
+<label>年度<select name="year" aria-label="年度">{% for y in years %}<option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
+{% if mode == 'month' %}<label>月份<select name="month" aria-label="月份">{% for m in months %}<option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ m }} 月</option>{% endfor %}</select></label>{% endif %}
+<button class="button primary">查询</button>
+</form>
+<a class="button" href="?{% querystring export=1 %}">导出 CSV</a>
+</div>
+<p class="awards-caption">按北京时间发表日期归属周期，每篇取发表日 +7 天的已确认批次快照；缺失快照不计零，不补造数据。月度综合分 = 0.4 × 流量分 + 0.2 × 吸粉分 + 0.4 × 文章分（组内最大值归一化）；年度三奖不做归一化，「吸粉大师」取全年累计新增关注。</p>
+</section>
+
+<section class="panel card-body awards-health">
+<strong>{{ label }}完整度</strong>
+<span>合格参评 {{ eligible_count }} 篇 · 有效 T+7 快照 {{ snapshot_count }} 篇</span>
+{% if gaps %}<span class="awards-warn">T+7 快照缺失 {{ gaps|length }} 篇（未计零、未进入排名）</span>{% endif %}
+{% if excluded_counts.unlinked %}<span class="awards-warn">已认领但未关联原稿 {{ excluded_counts.unlinked }} 篇</span>{% endif %}
+{% if excluded_counts.pending %}<span>待认领 {{ excluded_counts.pending }} 篇</span>{% endif %}
+{% if excluded_counts.excluded %}<span>排除区 {{ excluded_counts.excluded }} 篇</span>{% endif %}
+{% if excluded_counts.disqualified %}<span>单篇评奖剔除 {{ excluded_counts.disqualified }} 篇</span>{% endif %}
+{% if excluded_counts.no_group %}<span>栏目未参与评奖 {{ excluded_counts.no_group }} 篇</span>{% endif %}
+{% if excluded_counts.archived %}<span>归档 {{ excluded_counts.archived }} 篇</span>{% endif %}
+</section>
+
+{% if mode == 'month' %}
+<div class="awards-grid">
+{% for group in groups %}
+<section class="panel awards-card">
+<div class="panel-head"><h2>{{ group.label }}</h2><span>月度第 1 名</span></div>
+<div class="card-body">
+{% if group.winner %}
+<div class="awards-champion"><small>冠军</small><strong>{{ group.winner.author.name }}</strong><span>{{ group.winner.author.pen }} · 综合分 {{ group.winner.score_display }} · {{ group.winner.count }} 篇</span></div>
+<ol class="awards-rank">{% for item in group.rankings %}<li {% if forloop.first %}class="top"{% endif %}><span>{{ item.author.name }} · {{ item.author.pen }}</span><span>{{ item.score_display }} 分 · {{ item.count }} 篇 · 累计阅读 {{ item.read_total }}</span></li>{% endfor %}</ol>
+{% else %}<p class="awards-empty">本周期该类别暂无合格参评文章。</p>{% endif %}
+</div></section>
+{% endfor %}
+</div>
+{% else %}
+<div class="awards-grid">
+{% for award in awards %}
+<section class="panel awards-card">
+<div class="panel-head"><h2>{{ award.label }}</h2><span>{{ award.rule }}</span></div>
+<div class="card-body">
+{% if award.winner %}
+<div class="awards-champion"><small>年度得主</small><strong>{{ award.winner.author.name }}</strong><span>{{ award.winner.author.pen }} · {{ award.winner.display }} · {{ award.winner.count }} 篇</span></div>
+<ol class="awards-rank">{% for item in award.rankings %}<li {% if forloop.first %}class="top"{% endif %}><span>{{ item.author.name }} · {{ item.author.pen }}</span><span>{{ item.display }} · {{ item.count }} 篇</span></li>{% endfor %}</ol>
+{% else %}<p class="awards-empty">本周期暂无合格参评文章。</p>{% endif %}
+{% if award.key == 'article' and excluded_counts.banned_authors %}<p class="awards-note">「文章鬼手」因年度禁令排除 {{ excluded_counts.banned_authors }} 位作者、{{ excluded_counts.banned_pubs }} 篇推文；被单篇剔除的推文不计入三项年度指标。</p>{% endif %}
+</div></section>
+{% endfor %}
+</div>
+{% endif %}
+
+<section class="panel"><div class="panel-head"><h2>参评推文明细</h2><span>原始指标与归一化得分同屏核对</span></div>
+<div class="table-wrap"><table class="awards-table"><thead><tr><th>类别</th><th>作者</th><th>栏目</th><th>标题</th><th>发表日</th><th>七日快照</th><th>阅读</th><th>分享</th><th>关注</th><th>完读率</th><th>流量分</th><th>吸粉分</th><th>文章分</th><th>综合分</th></tr></thead><tbody>
+{% for r in rows %}<tr>
+<td>{{ r.group_label|default:"—" }}</td><td>{{ r.author.name }}</td><td>{{ r.channel.name }}</td>
+<td>{{ r.pub.title }}</td><td>{{ r.published_day|date:"Y-m-d" }}</td><td>{{ r.stat_day|date:"Y-m-d" }}</td>
+<td>{{ r.read_count }}</td><td>{{ r.share_count }}</td><td>{{ r.follow_count }}</td><td>{{ r.completion_pct|floatformat:1 }}%</td>
+<td>{{ r.score_read|default:"—" }}</td><td>{{ r.score_follow|default:"—" }}</td><td>{{ r.score_article|default:"—" }}</td><td>{{ r.score_display|default:"—" }}</td>
+</tr>{% empty %}<tr><td colspan="14" class="awards-empty">本周期暂无合格且有 T+7 快照的参评推文。</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+{% if gaps %}<details class="panel stat-gaps"><summary>快照缺口 · {{ gaps|length }} 篇（不计零）</summary>
+{% for p in gaps %}<p>{{ p.published_at|date:"Y-m-d" }} · {{ p.author.name|default:"未认领" }} · {{ p.title }} · {% if p.stats_archived %}已归档{% else %}T+7 有效快照未入库{% endif %}</p>{% endfor %}
+</details>{% endif %}
+
+<section class="panel"><div class="panel-head"><h2>评奖资格管理</h2><span>沿用统计权限 · 操作留痕</span></div>
+<div class="card-body awards-admin">
+<form method="post" class="toolbar">{% csrf_token %}<input type="hidden" name="action" value="author_ban">
+<label>作者<select name="author">{% for a in authors %}<option value="{{ a.pk }}">{{ a.name }} · {{ a.pen }}{% if a.article_award_banned_year %}（{{ a.article_award_banned_year }} 年禁赛）{% endif %}</option>{% endfor %}</select></label>
+<label>文章鬼手禁赛年度<input name="year" inputmode="numeric" placeholder="留空解除禁赛" value="{{ year }}"></label>
+<button class="button">设置 / 解除禁赛</button></form>
+<p class="awards-note">仅影响「文章鬼手」榜，不影响流量王者、吸粉大师与月度三奖。</p>
+<form method="post" class="toolbar">{% csrf_token %}<input type="hidden" name="action" value="pub_disqualify">
+<label>推文<select name="pub">{% for r in rows %}<option value="{{ r.pub.pk }}">#{{ r.pub.pk }} {{ r.pub.title }} · {{ r.author.name }}{% if r.pub.award_disqualified %}（已剔除）{% endif %}</option>{% endfor %}</select></label>
+<label>状态<select name="disqualified"><option value="1">剔除评奖</option><option value="0">恢复参评</option></select></label>
+<button class="button">保存剔除状态</button></form>
+<p class="awards-note">单篇剔除仅影响评奖指标计算，不自动触发作者年度禁令。</p>
+</div></section>
+{% endblock %}

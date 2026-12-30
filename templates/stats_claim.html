@@ -27,9 +27,15 @@
 {% for key,label,n in tabs %}<a href="{% querystring state=key page=None %}" {% if state == key %}aria-current="page"{% endif %}>{{ label }} · {{ n }}</a>{% endfor %}
 </nav>
 <form method="post" id="confirm-candidates">{% csrf_token %}</form>
-<section class="panel table-wrap match-list"><table><thead><tr><th>微信推文</th><th>系统原稿与作者</th><th>匹配依据</th><th>操作</th></tr></thead>
+{% if can_confirm %}<div class="toolbar match-confirm-bar">
+<button class="button" form="confirm-candidates" name="action" value="confirm">确认勾选的匹配</button>
+<button class="button primary" form="confirm-candidates" name="action" value="confirm_page" title="确认本页全部推荐，包括带冲突提示的条目">一键确认本页推荐</button>
+<small>带冲突提示的推荐也可直接确认，表示已核对下方依据；需改选原稿请点「核对归属」。</small>
+</div>{% endif %}
+<section class="panel table-wrap match-list"><table><thead><tr><th class="pick-col">{% if can_confirm %}<input type="checkbox" id="pick-all" title="全选本页可确认项">{% endif %}</th><th>微信推文</th><th>系统原稿与作者</th><th>匹配依据</th><th>操作</th></tr></thead>
 <tbody>{% for p in page %}{% with i=p.match_info w=p.recommended %}
 <tr>
+<td class="pick-col">{% if p.token %}<input type="hidden" form="confirm-candidates" name="page_selected" value="{{ p.token }}"><label class="check"><input type="checkbox" form="confirm-candidates" name="selected" value="{{ p.token }}" aria-label="勾选确认"></label>{% endif %}</td>
 <td data-label="微信推文"><a class="table-title" href="{% url 'stats_detail' p.pk %}">{{ p.title }}</a><small>{{ p.published_at|date:"Y-m-d H:i" }} · 第 {{ p.idx }} 条</small></td>
 <td data-label="系统原稿与作者">{% if w %}<a href="{% url 'manuscript' w.pk %}" target="_blank">{{ i.original|default:w.display_title }}</a>
 <small>{{ w.author.name }} · {{ w.author.pen }} · {{ w.channel.name }} · {{ w.get_state_display }} {{ w.published_at|date:"Y-m-d" }}</small>
@@ -38,10 +44,10 @@
 {% if i.level %} · {% if i.source %}{{ i.source }}{% if i.version %} · 第 {{ i.version }} 版{% endif %} · {% endif %}{{ i.level }} 级<small>标题相似度 {{ i.similarity }}% · {{ i.evidence|join:"、" }}</small>{% endif %}
 {% if i.conflicts %}<small class="accent">{{ i.conflicts|join:"、" }}</small>{% endif %}
 <small>{{ i.reason }} {% if p.claimed_at %}{{ p.claimed_by.label|default:"系统" }}{% endif %} {{ p.claimed_at|date:"m-d H:i" }}</small></td>
-<td data-label="操作">{% if p.token %}<button class="button small" form="confirm-candidates" name="single" value="{{ p.token }}">确认匹配</button><label class="check"><input type="checkbox" form="confirm-candidates" name="selected" value="{{ p.token }}">批量勾选</label>{% endif %}
+<td data-label="操作">{% if p.token %}<button class="button small" form="confirm-candidates" name="single" value="{{ p.token }}">确认匹配</button>{% endif %}
 <a class="button small" href="{% url 'stats_detail' p.pk %}">{% if p.claim_status == 'pending' %}核对归属{% else %}查看与更正{% endif %}</a>{% include "parts/stats_exclusion.html" %}</td>
-</tr>{% endwith %}{% empty %}<tr><td colspan="4" class="empty">当前范围没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table></section>
-{% if can_confirm %}<div class="toolbar"><button class="button" form="confirm-candidates" name="action" value="confirm">确认勾选的匹配</button></div>{% endif %}
+</tr>{% endwith %}{% empty %}<tr><td colspan="5" class="empty">当前范围没有推文。<a href="?state=all">查看全部历史</a></td></tr>{% endfor %}</tbody></table></section>
+<script>document.getElementById("pick-all")?.addEventListener("change",function(){var on=this.checked;document.querySelectorAll('input[name="selected"]').forEach(function(c){c.checked=on});});</script>
 {% endif %}
 {% include 'parts/pager.html' %}
 {% endblock %}

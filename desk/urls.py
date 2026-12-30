@@ -58,6 +58,7 @@ urlpatterns = [
     path("stats/claim/<int:pk>/exclusion/", stats_views.exclusion, name="stats_exclusion"),
     path("stats/claim/<int:pk>/", stats_views.detail, name="stats_detail"),
     path("stats/authors/", stats_views.stats_authors, name="stats_authors"),
+    path("stats/awards/", stats_views.stats_awards, name="stats_awards"),
     path("stats/", stats_views.stats_dashboard, name="stats"),
     path("stats/upload/", stats_views.stats_upload, name="stats_upload"),
     path("stats/claim/", stats_views.stats_claim, name="stats_claim"),

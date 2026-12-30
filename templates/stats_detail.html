@@ -3,7 +3,7 @@
 <p>{{ pub.published_at|date:"Y-m-d H:i" }} · 第 {{ pub.idx }} 条 · {{ pub.channel.name|default:"未归栏" }} · {% if pub.claim_status == 'excluded' %}已排除{% else %}{{ pub.get_claim_status_display }}{% endif %}　{{ pub.author.name }} {{ pub.author.pen }}　{% if pub.biz %}<a href="{{ pub.url }}" target="_blank" rel="noreferrer">微信原文 ↗</a>{% endif %}</p>
 {% include "parts/stats_exclusion.html" with p=pub %}
 {% for work in linked %}<a class="block" href="{% url 'manuscript' work.pk %}" target="_blank">已关联 · {{ work.display_title }} · {{ work.author.name }}</a>{% endfor %}
-{% if pub.match_kind == 'blocked' %}<p>已放回待处理区，自动匹配不会重新认领。请选择正确原稿或作者。</p>{% endif %}
+{% if pub.match_kind == 'blocked' %}<p>已放回待处理区，自动匹配不会重新认领。请选择正确的已发表原稿。</p>{% endif %}
 {% if pub.claimed_by %}<small>最近操作 · {{ pub.claimed_by.label }} {{ pub.claimed_at|date:"Y-m-d H:i:s" }}　{{ pub.exclude_reason }}</small>{% endif %}</section>
 {% if events %}<details class="panel stat-gaps"><summary>匹配记录 · {{ events|length }} 次</summary>
 {% for event in events %}{% with i=event.evidence %}
@@ -17,15 +17,13 @@
 <input type="hidden" name="revision" value="{{ pub.revision }}"><input type="hidden" name="status" value="pending">
 <input type="hidden" name="clear" value="1"><input type="hidden" name="unlink" value="1">
 <button class="button small">撤销匹配</button><small>解除作者和原稿关联，后续仅允许人工确认。</small></form>{% endif %}
-<div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>核对原稿与作者</h2><span>未发表的原稿仅供核对</span></div>
+<div class="workspace-grid"><section class="panel"><div class="panel-head"><h2>核对关联原稿</h2><span>仅可关联已发表原稿，作者与栏目自动带出</span></div>
 <form method="get" class="card-body toolbar"><input type="search" name="q" placeholder="全部稿件 · 标题或作者" value="{{ request.GET.q }}"><button class="button small">搜索</button><a href="{{ request.path }}">推荐原稿</a></form>
 <form method="post" class="card-body fields">{% csrf_token %}<input type="hidden" name="revision" value="{{ pub.revision }}">
 {% if conflict %}<p class="notice error">当前归属见上方，保留了你的选择。请再次核对后提交。</p>{% endif %}
 <label>认领状态<select name="status" id="claim-state"><option value="claimed">认领投稿</option><option value="excluded" {% if pub.claim_status == 'excluded' %}selected{% endif %}>排除</option><option value="pending">退回待认领</option></select></label>
-<label>选择原稿 · 自动带出作者和栏目<select id="claim-work" name="work"><option value="">保留原关联或直接选作者</option>{% for w in candidates %}<option {% if w.state != 'published' %}disabled{% endif %} data-author="{{ w.author_id }}" data-channel="{{ w.channel_id }}" value="{{ w.pk }}">{{ w.display_title }} · {{ w.author.name }} · {{ w.get_state_display }} {{ w.published_at|date:"m-d" }} {{ w.hint }}</option>{% endfor %}</select></label>
-{% for w in candidates %}<small><a href="{% url 'manuscript' w.pk %}" target="_blank">查看原稿 ↗ {{ w.display_title }}</a> · {{ w.author.name }} · {{ w.channel.name }} · {{ w.get_state_display }} · {{ w.published_at|date:"Y-m-d" }} {{ w.hint }}</small>{% endfor %}
-<label>投稿作者<select name="author" id="claim-author"><option value="">选择一位作者</option>{% for a in people %}<option value="{{ a.pk }}" {% if a.pk == pub.author_id %}selected{% endif %}>{{ a.name }} · {{ a.pen }}{% if not a.active %}（历史作者）{% endif %}</option>{% endfor %}</select></label>
-<label>栏目<select name="channel" id="claim-channel"><option value="">未归栏</option>{% for c in channels %}<option value="{{ c.pk }}" {% if c.pk == pub.channel_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+<label>选择已发表原稿 · 自动带出作者和栏目<select id="claim-work" name="work"><option value="">保留原关联</option>{% for w in candidates %}<option {% if w.state != 'published' %}disabled{% endif %} data-author="{{ w.author_id }}" data-channel="{{ w.channel_id }}" value="{{ w.pk }}">{{ w.display_title }} · {{ w.author.name }} · {{ w.channel_name }} · 收稿 {{ w.received_label }} {{ w.hint }}</option>{% endfor %}</select></label>
+{% for w in candidates %}<small><a href="{% url 'manuscript' w.pk %}" target="_blank">查看原稿 ↗ {{ w.display_title }}</a> · {{ w.author.name }} · {{ w.channel_name }} · 收稿 {{ w.received_label }} · {{ w.get_state_display }} · {{ w.published_at|date:"Y-m-d" }} {{ w.hint }}</small>{% endfor %}
 <label>排除原因<input name="reason" maxlength="250" value="{{ request.POST.reason|default:pub.exclude_reason }}"></label>
 {% if pub.author_id %}<label class="check"><input type="checkbox" name="clear">改为排除或待认领时取消原认领</label>{% endif %}
 {% if linked %}<label class="check"><input type="checkbox" name="unlink">解除原稿关联（替换原稿时也需选中）</label>{% endif %}
@@ -37,13 +35,6 @@
 <script>
 const prior=JSON.parse(document.getElementById("submitted-claim").textContent);
 const fields=document.querySelector("#claim-work").form.elements;
-for(const k of ["work","author","channel","status"]) if(prior[k]) fields[k].value=prior[k];
-function syncWork(){
- const option=fields.work.selectedOptions[0];
- const use=Boolean(option?.value);
- if(use){fields.author.value=option.dataset.author; fields.channel.value=option.dataset.channel;}
- fields.author.disabled=fields.channel.disabled=use;
-}
-fields.work.addEventListener("change",()=>{if(fields.work.value)fields.status.value="claimed";syncWork();});
-syncWork();
+for(const k of ["work","status"]) if(prior[k]) fields[k].value=prior[k];
+fields.work.addEventListener("change",()=>{if(fields.work.value)fields.status.value="claimed";});
 </script>{% endblock %}
